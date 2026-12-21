@@ -48,8 +48,10 @@
                         <td>{{ worksheet.created_date.strftime('%Y-%m-%d') }}</td>
                         <td>{{ worksheet.problem_count }}</td>
                         <td>
-                            {% if worksheet.score is not none %}
+                            {% if worksheet.completed %}
                             {{ "%.1f"|format(worksheet.score) }}%
+                            {% elif worksheet.needs_review %}
+                            <span class="badge bg-warning text-dark">Needs review</span>
                             {% else %}
                             Not graded
                             {% endif %}

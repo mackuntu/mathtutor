@@ -1,6 +1,7 @@
 """Postgres-backed repository for all MathTutor persistence."""
 
-from typing import List, Optional
+from datetime import date
+from typing import List, Optional, Tuple
 
 from psycopg.types.json import Jsonb
 
@@ -21,6 +22,13 @@ def _all(query: str, params: tuple) -> List[dict]:
 def _jsonb_or_none(value):
     """Wrap a value for a JSONB column, keeping SQL NULL for None."""
     return None if value is None else Jsonb(value)
+
+
+def _child_from_json(data: dict) -> Child:
+    """Build a Child from ``row_to_json`` output (dates arrive as strings)."""
+    if data.get("birthday"):
+        data = {**data, "birthday": date.fromisoformat(data["birthday"])}
+    return Child.from_row(data)
 
 
 class PostgresRepository:
@@ -150,11 +158,26 @@ class PostgresRepository:
         )
         return [Worksheet.from_row(row) for row in rows]
 
+    def get_recent_worksheets_for_parent(
+        self, parent_email: str, limit: int
+    ) -> List[Tuple[Worksheet, Child]]:
+        """A parent's newest worksheets across all children, with their child."""
+        rows = _all(
+            "SELECT w.*, row_to_json(c.*) AS child_row FROM worksheets w "
+            "JOIN children c ON c.id = w.child_id WHERE c.parent_email = %s "
+            "ORDER BY w.created_at DESC, w.id LIMIT %s",
+            (parent_email, limit),
+        )
+        return [
+            (Worksheet.from_row(row), _child_from_json(row["child_row"]))
+            for row in rows
+        ]
+
     def create_worksheet(self, worksheet: Worksheet) -> None:
         get_conn().execute(
             "INSERT INTO worksheets (id, child_id, serial, problems, answers, "
-            "completed, incorrect_problems, correct_answers, created_at, updated_at) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            "completed, incorrect_problems, correct_answers, grading, created_at, "
+            "updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 worksheet.id,
                 worksheet.child_id,
@@ -164,6 +187,7 @@ class PostgresRepository:
                 worksheet.completed,
                 Jsonb(worksheet.incorrect_problems),
                 _jsonb_or_none(worksheet.correct_answers),
+                _jsonb_or_none(worksheet.grading),
                 worksheet.created_at,
                 worksheet.updated_at,
             ),
@@ -173,14 +197,15 @@ class PostgresRepository:
         worksheet.updated_at = worksheet.utc_now()
         get_conn().execute(
             "UPDATE worksheets SET problems = %s, answers = %s, completed = %s, "
-            "incorrect_problems = %s, correct_answers = %s, updated_at = %s "
-            "WHERE id = %s",
+            "incorrect_problems = %s, correct_answers = %s, grading = %s, "
+            "updated_at = %s WHERE id = %s",
             (
                 Jsonb(worksheet.problems),
                 _jsonb_or_none(worksheet.answers),
                 worksheet.completed,
                 Jsonb(worksheet.incorrect_problems),
                 _jsonb_or_none(worksheet.correct_answers),
+                _jsonb_or_none(worksheet.grading),
                 worksheet.updated_at,
                 worksheet.id,
             ),
