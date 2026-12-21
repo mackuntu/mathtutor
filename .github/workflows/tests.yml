@@ -45,3 +45,20 @@ jobs:
         if: always()
         run: |
           pytest pi/tests -W error
+
+  ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run iOS unit tests
+        working-directory: ios
+        run: |
+          DEVICE=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone [^(]+' | sed 's/ *$//')
+          echo "Simulator: $DEVICE"
+          xcodebuild test \
+            -project MathTutorGrader.xcodeproj \
+            -scheme MathTutorGrader \
+            -destination "platform=iOS Simulator,name=$DEVICE"
+          # Simulator builds are signed ad hoc ("Sign to Run Locally"); the
+          # Keychain tests need that, so signing stays on.
