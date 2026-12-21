@@ -37,6 +37,7 @@ xcodebuild test -project MathTutorGrader.xcodeproj -scheme MathTutorGrader \
   -destination 'platform=iOS Simulator,name=iPhone 17e'
 ```
 
-To point the app at a local server, set the server URL in Settings to
-`http://<your-mac>.local:8080` (run Flask with `--host 0.0.0.0`) and use a token
-created on that server. Local grading needs `ANTHROPIC_API_KEY` in `.env`.
+To point the app at a local server, expose it over HTTPS (for example with a tunnel)
+and set that URL in Settings, with a token created on that server: iOS App Transport
+Security blocks plain `http://` servers, and the app adds no exception. Local grading
+needs `ANTHROPIC_API_KEY` in `.env`.
