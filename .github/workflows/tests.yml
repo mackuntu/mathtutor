@@ -3,8 +3,8 @@ name: Run Tests
 on:
   push:
     branches: [ main, develop ]
+  # Any base branch, so stacked PRs get checks too.
   pull_request:
-    branches: [ main, develop ]
 
 jobs:
   test:
