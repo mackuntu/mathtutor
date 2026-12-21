@@ -9,7 +9,8 @@ Neon Postgres (via the Vercel Marketplace), served at
 - Vercel auto-detects Flask from `requirements.txt` and loads `app` from the
   root `wsgi.py` (a supported zero-config entrypoint). No `api/` directory or
   rewrites are needed.
-- `vercel.json` only raises the function `maxDuration` to 60 s (Hobby max is 300 s).
+- There is no `vercel.json`: the default Fluid compute `maxDuration` (300 s) covers the
+  photo grader's Claude call (about 15-30 s; the SDK timeout is 120 s with one retry).
 - Python version comes from `.python-version` (3.12).
 - Vercel installs only `requirements.txt`; `.vercelignore` keeps tests, docs and
   local data out of the bundle. Templates (`src/templates`), static files
@@ -60,6 +61,7 @@ Set each for both the Production and Preview environments.
 | `GOOGLE_CLIENT_ID` | for Google login | Google OAuth client ID (optional on Preview if you only test via API tokens) |
 | `GOOGLE_CLIENT_SECRET` | for Google login | Google OAuth client secret |
 | `OAUTH_REDIRECT_URI` | for Google login | `https://mathtutor.mackuntu.com/auth/oauth/callback` |
+| `ANTHROPIC_API_KEY` | for the photo grader | Claude API key used by `POST /api/grade` (Claude Sonnet 5.5, about 4 cents per photo). Without it, grading answers `503 reader_unavailable`; everything else works. |
 
 Never commit secrets; `.env` is git-ignored and excluded from the bundle.
 
@@ -77,6 +79,17 @@ curl -H "Authorization: Bearer <token>" https://mathtutor.mackuntu.com/api/ping
 ```
 
 Revoke tokens from the same page.
+
+## Photo grader API
+
+The iOS app (`ios/`) uses these, with a device token:
+
+- `POST /api/grade` (multipart `photo` JPEG under 4 MB, optional `worksheet_id`) returns marks, boxes and a tally, and saves the result on the worksheet.
+- `PATCH /api/grade/<worksheet_id>` with `{"marks": {"7": "wrong"}}` flips marks.
+- `GET /api/worksheets/recent` lists recent worksheets for the app's picker.
+
+Contracts and error codes: `docs/superpowers/plans/2026-12-20-photo-grader.md`.
+To check accuracy on real photos (paid API calls): `python scripts/grade_photo.py photo.jpg --case case.json`.
 
 ## Local development
 
