@@ -47,6 +47,9 @@ def create_app():
         if key.isupper():
             app.config[key] = getattr(config, key)
 
+    # Photo uploads to /api/grade stay under Vercel's 4.5 MB request body limit.
+    app.config["MAX_CONTENT_LENGTH"] = 4_500_000
+
     # Initialize database
     init_db(app)
 

@@ -1,8 +1,10 @@
 """JSON API routes for device clients (Raspberry Pi, iOS app)."""
 
 from flask import Blueprint, g, jsonify, request
+from werkzeug.exceptions import RequestEntityTooLarge
 
 from .. import worksheet_service
+from ..grader import service as grader
 from ..database import PostgresRepository
 from ..device_tokens import require_api_auth
 
@@ -81,3 +83,36 @@ def recent_worksheets():
             ]
         }
     )
+
+
+@bp.errorhandler(grader.GradeError)
+def _grade_error(error: grader.GradeError):
+    return jsonify(error.body()), error.status
+
+
+@bp.errorhandler(RequestEntityTooLarge)
+def _too_large(_error):
+    return (
+        jsonify({"error": "image_too_large", "message": "Photo is larger than 4 MB."}),
+        413,
+    )
+
+
+@bp.route("/grade", methods=["POST"])
+@require_api_auth
+def grade():
+    """Grade a photo (multipart ``photo``; optional ``worksheet_id`` skips the serial)."""
+    photo = request.files.get("photo")
+    if photo is None:
+        raise grader.GradeError(400, "missing_photo", "Attach the photo as 'photo'.")
+    worksheet_id = (request.form.get("worksheet_id") or "").strip() or None
+    result = grader.grade_photo(photo.read(), g.user.email, worksheet_id)
+    return jsonify(result)
+
+
+@bp.route("/grade/<worksheet_id>", methods=["PATCH"])
+@require_api_auth
+def set_marks(worksheet_id):
+    """The owner flips marks: ``{"marks": {"<number>": "right"|"wrong"|"check"}}``."""
+    marks = grader.parse_marks(request.get_json(silent=True))
+    return jsonify(grader.apply_marks(worksheet_id, g.user.email, marks))
