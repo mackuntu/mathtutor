@@ -8,5 +8,8 @@ requests==2.34.2
 markdown==3.10.2
 python-frontmatter==1.1.0
 
+# Photo grader (Claude transcription)
+anthropic==2.23.0
+
 # Database
 psycopg[binary]==3.3.8

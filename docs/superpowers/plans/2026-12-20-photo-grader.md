@@ -94,7 +94,7 @@ MODEL = "claude-sonnet-5-5"
 class ReadAnswer: number: int; answer: str | None; confidence: str; box: dict | None  # box normalized 0-1
 @dataclass(frozen=True)
 class Transcription: serial: str | None; answers: list[ReadAnswer]
-class ReaderError(Exception): code: str   # "refused" | "truncated" | "unavailable" | "failed" | "not_configured"
+class ReaderError(Exception): code: str   # "not_configured" | "unavailable" | "refused" | "not_worksheet" | "truncated" | "failed"
 def jpeg_size(data: bytes) -> tuple[int, int]          # raises ValueError if not a JPEG
 def resized_size(w: int, h: int) -> tuple[int, int]    # the size Claude processes (high-res tier)
 def transcribe(jpeg: bytes, client: anthropic.Anthropic | None = None) -> Transcription
