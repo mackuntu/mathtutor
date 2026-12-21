@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS worksheets (
   correct_answers JSONB, created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL);
 CREATE INDEX IF NOT EXISTS worksheets_child_idx ON worksheets(child_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS worksheets_serial_idx ON worksheets(serial);
+-- Photo-grader result (one per worksheet, latest write wins); NULL until photographed.
+ALTER TABLE worksheets ADD COLUMN IF NOT EXISTS grading JSONB;
 CREATE TABLE IF NOT EXISTS device_tokens (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
   created_at BIGINT NOT NULL, last_used_at BIGINT, revoked_at BIGINT);

@@ -161,6 +161,7 @@ class Worksheet(Model):
         completed: bool = False,
         incorrect_problems: list = None,
         correct_answers: list = None,
+        grading: Optional[dict] = None,
     ):
         """Initialize a worksheet."""
         self.id = self.generate_id()
@@ -171,6 +172,8 @@ class Worksheet(Model):
         self.completed = completed
         self.incorrect_problems = incorrect_problems or []
         self.correct_answers = correct_answers  # Store correct answers at creation time
+        # Photo-grader result JSON (see the photo-grader plan); None if never photographed.
+        self.grading = grading
         self.created_at = self.utc_now()
         self.updated_at = self.created_at
 
@@ -178,6 +181,18 @@ class Worksheet(Model):
     def serial_number(self) -> str:
         """Return the printed serial number for the worksheet."""
         return self.serial
+
+    @property
+    def needs_review(self) -> bool:
+        """Photo-graded with marks still to check: not scored until resolved."""
+        return self.grading is not None and not self.completed
+
+    @property
+    def grading_status(self) -> str:
+        """``graded``, ``needs_review`` or ``ungraded``."""
+        if self.completed:
+            return "graded"
+        return "needs_review" if self.needs_review else "ungraded"
 
     @property
     def created_date(self) -> datetime:
@@ -215,6 +230,7 @@ class Worksheet(Model):
             completed=row["completed"],
             incorrect_problems=row["incorrect_problems"],
             correct_answers=row["correct_answers"],
+            grading=row.get("grading"),
         )
         worksheet.id = row["id"]
         worksheet.serial = row["serial"]
