@@ -215,4 +215,10 @@ If any part grows past the cap, it is split before opening (e.g. Part 6 → scre
 
 ## Review
 
-_(Filled in as parts land, including the accuracy check.)_
+Parts 0–6 opened as stacked PRs #9–#15 (2026-12-20); none merged or deployed by the builder.
+
+- Server: 338 tests pass (`pytest tests/ -q -W error`), Claude always faked. Matching has ~100 rule cases plus a property test over every generated answer.
+- iOS: 32 XCTests pass on the simulator and in CI (`ios` job, macos-15 / Xcode 16.4). The app launches; an off-screen render of the result screen shows each mark right of its answer box.
+- Deviations from the plan: `ReaderError` gained `not_worksheet`; the grade-page sparkline was left alone (its scores are never rendered); CI keeps ad hoc simulator signing because the Keychain tests need it.
+- **Accuracy check: not run.** It needs the owner's photos of ≥ 3 filled sheets and a paid API key (`scripts/grade_photo.py photo.jpg --case case.json`). Target ≥ 98% right marks, zero wrong answers marked ✓.
+- Not verified here: camera capture and a real sheet end to end on the owner's iPhone.
