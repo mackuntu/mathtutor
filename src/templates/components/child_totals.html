@@ -1,0 +1,16 @@
+{# A child's running score, worded the same everywhere #}
+{# Usage: {% from "components/child_totals.html" import child_totals %}
+         {{ child_totals(totals) }}  (totals: ChildTotals)
+#}
+
+{% macro child_totals(totals) %}
+{% if totals.percent is none %}
+No graded sheets yet
+{% else %}
+{{ totals.right }} / {{ totals.problems }} right ({{ "%.1f"|format(totals.percent) }}%) ·
+{{ totals.sheets }} {{ "sheet" if totals.sheets == 1 else "sheets" }}
+{% endif %}
+{% if totals.needs_review %}
+<span class="badge bg-warning text-dark">{{ totals.needs_review }} to review</span>
+{% endif %}
+{% endmacro %}
