@@ -11,9 +11,10 @@ final class FakeAPI: GraderAPI {
     var whileSaving: (() async -> Void)?
     /// Answers for `result`, in order.
     var storedResults: [Result<GradeResult, Error>] = []
-    /// Runs before `result` answers.
+    /// Runs before `result` or `recentWorksheets` answers.
     var whileLoading: (() async -> Void)?
     var recent: [RecentWorksheet] = []
+    var recentError: APIError?
     private(set) var gradeCalls: [(jpeg: Data, worksheetId: String?)] = []
     private(set) var editCalls: [(worksheetId: String, edits: GradeEdits)] = []
 
@@ -30,7 +31,11 @@ final class FakeAPI: GraderAPI {
         return try editResults.removeFirst().get()
     }
 
-    func recentWorksheets(childId: String?) async throws -> [RecentWorksheet] { recent }
+    func recentWorksheets(childId: String?) async throws -> [RecentWorksheet] {
+        await whileLoading?()
+        if let recentError { throw recentError }
+        return recent
+    }
 
     func result(worksheetId: String) async throws -> GradeResult {
         await whileLoading?()
@@ -50,6 +55,10 @@ final class GraderModelTests: XCTestCase {
         try! APIClient.decoder().decode(GradeResult.self, from: Data(ModelsTests.gradeJSON.utf8))
     }
 
+    let sheet = RecentWorksheet(
+        id: "w-9", serial: "WS-99999999", childName: "Bob", createdAt: 1, problemCount: 50,
+        status: "ungraded")
+
     override func setUp() async throws {
         api = FakeAPI()
         model = GraderModel(api: api, prepare: { _ in Data([0xFF, 0xD8]) })
@@ -67,9 +76,6 @@ final class GraderModelTests: XCTestCase {
     }
 
     func testUnknownSerialOpensPickerThenRegradesSamePhotoWithId() async {
-        let sheet = RecentWorksheet(
-            id: "w-9", serial: "WS-99999999", childName: "Bob", createdAt: 1, problemCount: 50,
-            status: "ungraded")
         api.recent = [sheet]
         api.gradeResults = [.failure(APIError.needsPicker(serial: "WS-12345678")), .success(sample)]
 
@@ -88,13 +94,12 @@ final class GraderModelTests: XCTestCase {
             .failure(APIError.needsPicker(serial: nil)), .failure(APIError.offline),
         ]
         await model.grade(photo)
-        await model.pick(
-            RecentWorksheet(
-                id: "w", serial: "WS-1", childName: "A", createdAt: 1, problemCount: 1,
-                status: "ungraded"))
+        await model.pick(sheet)
 
         XCTAssertEqual(model.phase, .picking(serial: nil))
-        XCTAssertEqual(model.errorMessage, APIError.offline.errorDescription)
+        XCTAssertEqual(
+            model.failure?.message,
+            "Couldn't grade the photo. Can't reach the server. Check the connection and try again.")
     }
 
     func testGradingErrorReturnsHomeWithMessage() async {
@@ -105,7 +110,67 @@ final class GraderModelTests: XCTestCase {
         await model.grade(photo)
 
         XCTAssertEqual(model.phase, .idle)
-        XCTAssertEqual(model.errorMessage, "Not a MathTutor sheet.")
+        XCTAssertEqual(model.failure?.message, "Couldn't grade the photo. Not a MathTutor sheet.")
+    }
+
+    func testFailureIsUnseenUntilShownThenStaysUntilDismissed() async {
+        api.gradeResults = [.failure(APIError.offline)]
+        await model.grade(photo)
+        XCTAssertEqual(model.failure?.seen, false)
+
+        model.failureSeen()
+        XCTAssertEqual(model.failure?.seen, true)
+        XCTAssertNotNil(model.failure?.message)
+
+        model.dismissFailure()
+        XCTAssertNil(model.failure)
+    }
+
+    func testNextUploadClearsTheFailureAndANewOneIsUnseenAgain() async {
+        api.gradeResults = [
+            .failure(APIError.offline), .failure(APIError.offline), .success(sample),
+        ]
+        await model.grade(photo)
+        model.failureSeen()
+
+        await model.grade(photo)
+        XCTAssertEqual(model.failure?.seen, false)
+
+        await model.grade(photo)
+        XCTAssertEqual(model.phase, .result)
+        XCTAssertNil(model.failure)
+    }
+
+    func testFailedSheetListIsAFailureUntilItLoads() async {
+        api.gradeResults = [.failure(APIError.needsPicker(serial: nil))]
+        api.recentError = .offline
+        await model.grade(photo)
+
+        XCTAssertEqual(model.phase, .picking(serial: nil))
+        XCTAssertFalse(model.loadingRecent)
+        XCTAssertEqual(
+            model.failure,
+            GraderModel.Failure(
+                message: "Couldn't load the recent sheets. "
+                    + "Can't reach the server. Check the connection and try again."))
+
+        api.recentError = nil
+        api.recent = [sheet]
+        await model.loadRecent()
+        XCTAssertNil(model.failure)
+        XCTAssertEqual(model.recent, [sheet])
+    }
+
+    func testListThatFailsAfterAPickIsNotAFailure() async {
+        api.gradeResults = [.failure(APIError.needsPicker(serial: nil)), .success(sample)]
+        await model.grade(photo)
+        api.recentError = .offline
+        api.whileLoading = { [model, sheet] in await model?.pick(sheet) }
+
+        await model.loadRecent()
+
+        XCTAssertEqual(model.phase, .result)
+        XCTAssertNil(model.failure)
     }
 
     func testResetClearsSession() async {
@@ -117,6 +182,16 @@ final class GraderModelTests: XCTestCase {
         XCTAssertEqual(model.phase, .idle)
         XCTAssertNil(model.editor)
         XCTAssertNil(model.photo)
+
+        api.gradeResults = [
+            .failure(APIError.needsPicker(serial: nil)), .failure(APIError.offline),
+        ]
+        await model.grade(photo)
+        await model.pick(sheet)
+        XCTAssertNotNil(model.failure)
+
+        model.reset()
+        XCTAssertNil(model.failure)
     }
 }
 

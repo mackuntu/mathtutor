@@ -37,6 +37,8 @@ For TestFlight instead, use **Product → Archive** and upload from the Organize
   moves to the next. An answer you typed can stay `?` when it has the right value in a
   different form; then choose ✓ or ✗.
 - If the serial can't be read or matched, pick the worksheet from the recent list.
+- If grading fails, **Grade** says why until you dismiss it or send another photo. While you
+  are in **Scores**, a "!" on the Grade tab tells you; nothing you are typing is lost.
 - The result appears in the worksheet's history on the site. A sheet with any `?` shows
   as "Needs review" and isn't scored until every mark is ✓ or ✗.
 - **Scores** lists each child's percentage, problems right, sheets counted, and how many

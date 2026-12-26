@@ -41,7 +41,9 @@ struct Loading<Value, Content: View>: View {
             if let value = loader.value {
                 content(value)
                     .safeAreaInset(edge: .bottom) {
-                        if let error = loader.error { StaleNotice(error: error) }
+                        if let error = loader.error {
+                            ErrorNotice(text: "Couldn't refresh. \(error)")
+                        }
                     }
             } else if let error = loader.error {
                 Notice(
@@ -75,16 +77,32 @@ struct Notice: View {
     }
 }
 
-/// Over what was loaded before, when a reload fails.
-private struct StaleNotice: View {
-    let error: String
+/// Says what failed at the edge of a screen that still has something to show.
+struct ErrorNotice: View {
+    let text: String
+    /// Without it the notice stays until the next try.
+    var onDismiss: (() -> Void)?
     private let shape = RoundedRectangle(cornerRadius: 12)
 
     var body: some View {
-        Label {
-            Text("Couldn't refresh. \(error)")
-        } icon: {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        HStack(spacing: 0) {
+            Label {
+                Text(text)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+            if let onDismiss {
+                Spacer(minLength: 8)
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(-12)
+                .accessibilityLabel("Dismiss")
+            }
         }
         .font(.callout)
         .padding(12)

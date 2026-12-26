@@ -1,11 +1,15 @@
 import SwiftUI
 
-/// The two tabs. It owns the grading session, so an upload or a result outlives a tab switch,
-/// and shows its errors, so a failed upload is seen from either tab.
+/// The two tabs. It owns the grading session, so an upload or a result outlives a tab switch.
+/// A failed upload puts a badge on Grade and says why there. It never opens an alert: that would
+/// close an editor or Settings, open over either tab, and lose what is typed in it.
 struct RootView: View {
+    private enum Screen { case grade, scores }
+
     let api: GraderAPI
     @EnvironmentObject private var settings: AppSettings
     @StateObject private var model: GraderModel
+    @State private var screen = Screen.grade
     @State private var showSettings = false
 
     init(api: GraderAPI) {
@@ -14,22 +18,26 @@ struct RootView: View {
     }
 
     var body: some View {
-        TabView {
+        TabView(selection: $screen) {
             GradeView(model: model, showSettings: $showSettings)
                 .tabItem { Label("Grade", systemImage: "doc.text.viewfinder") }
+                .tag(Screen.grade)
+                .badge(hasUnseenFailure ? Text("!") : nil)
             ScoresView(api: api, showSettings: $showSettings)
                 .tabItem { Label("Scores", systemImage: "chart.bar.fill") }
+                .tag(Screen.scores)
         }
         .sheet(isPresented: $showSettings) { SettingsView(api: api) }
-        .alert(
-            "Something went wrong",
-            isPresented: Binding(
-                get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } }),
-            actions: { Button("OK") { model.errorMessage = nil } },
-            message: { Text(model.errorMessage ?? "") }
-        )
+        .onChange(of: hasUnseenFailure && screen == .grade && !showSettings) { _, inFront in
+            if inFront { model.failureSeen() }
+        }
+        .onChange(of: model.failure?.message) { _, message in
+            if let message { AccessibilityNotification.Announcement(message).post() }
+        }
         .onAppear { if !settings.hasToken { showSettings = true } }
     }
+
+    private var hasUnseenFailure: Bool { model.failure?.seen == false }
 }
 
 struct SettingsButton: View {
@@ -53,6 +61,11 @@ struct GradeView: View {
     var body: some View {
         NavigationStack {
             content
+                .safeAreaInset(edge: .top) {
+                    if let failure = model.failure {
+                        ErrorNotice(text: failure.message, onDismiss: model.dismissFailure)
+                    }
+                }
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
