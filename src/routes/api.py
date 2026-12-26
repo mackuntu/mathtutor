@@ -112,7 +112,9 @@ def grade():
 
 @bp.route("/grade/<worksheet_id>", methods=["PATCH"])
 @require_api_auth
-def set_marks(worksheet_id):
-    """The owner flips marks: ``{"marks": {"<number>": "right"|"wrong"|"check"}}``."""
-    marks = grader.parse_marks(request.get_json(silent=True))
-    return jsonify(grader.apply_marks(worksheet_id, g.user.email, marks))
+def edit_grade(worksheet_id):
+    """The owner corrects the grader: ``marks`` (``{"<number>":
+    "right"|"wrong"|"check"}``), typed ``answers`` (``{"<number>": "<text>"}``)
+    or both."""
+    marks, answers = grader.parse_edits(request.get_json(silent=True))
+    return jsonify(grader.apply_edits(worksheet_id, g.user.email, marks, answers))

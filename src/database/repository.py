@@ -1,7 +1,8 @@
 """Postgres-backed repository for all MathTutor persistence."""
 
+from contextlib import contextmanager
 from datetime import date
-from typing import List, Optional, Tuple
+from typing import Iterator, List, Optional, Tuple
 
 from psycopg.types.json import Jsonb
 
@@ -140,6 +141,20 @@ class PostgresRepository:
             (worksheet_id,),
         )
         return Worksheet.from_row(row) if row else None
+
+    @contextmanager
+    def locked_worksheet(self, worksheet_id: str) -> Iterator[Optional[Worksheet]]:
+        """The worksheet, for a read-change-write in one transaction.
+
+        The row stays locked until the block ends, so an overlapping edit waits
+        and then reads this one's result. An exception rolls everything back.
+        """
+        with get_conn().transaction():
+            row = _one(
+                "SELECT * FROM worksheets WHERE id = %s FOR UPDATE",
+                (worksheet_id,),
+            )
+            yield Worksheet.from_row(row) if row else None
 
     def get_child_worksheets(self, child_id: str) -> List[Worksheet]:
         """All worksheets for a child, newest first."""

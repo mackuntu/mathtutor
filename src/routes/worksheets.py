@@ -16,6 +16,7 @@ from flask import (
 
 from ..database import get_repository
 from ..database.models import Worksheet as WorksheetModel
+from ..grader import service as grader
 from ..problem_generator import ProblemGenerator
 from ..worksheet_service import generate_for_child, render_printable
 from .common import get_current_user
@@ -439,22 +440,34 @@ def submit_grades(worksheet_id):
     if not user:
         return jsonify({"success": False, "error": "Not authenticated"}), 401
 
-    worksheet = repository.get_worksheet(worksheet_id)
-    if not worksheet:
-        return jsonify({"success": False, "error": "Worksheet not found"}), 404
-
-    child = repository.get_child_by_id(worksheet.child_id)
-    if not child or child.parent_email != user.email:
-        return jsonify({"success": False, "error": "Access denied"}), 403
+    data = request.get_json(silent=True)
+    submitted = data.get("incorrect_problems") if isinstance(data, dict) else None
 
     try:
-        data = request.get_json()
-        incorrect_problems = data.get("incorrect_problems", [])
+        with repository.locked_worksheet(worksheet_id) as worksheet:
+            if not worksheet:
+                return jsonify({"success": False, "error": "Worksheet not found"}), 404
 
-        # Update worksheet with incorrect problems and mark as completed
-        worksheet.incorrect_problems = incorrect_problems
-        worksheet.completed = True
-        repository.update_worksheet(worksheet)
+            child = repository.get_child_by_id(worksheet.child_id)
+            if not child or child.parent_email != user.email:
+                return jsonify({"success": False, "error": "Access denied"}), 403
+
+            # type(), not isinstance(): JSON true is an int in Python.
+            if not isinstance(submitted, list) or any(
+                type(i) is not int for i in submitted
+            ):
+                error = "incorrect_problems must be a list of problem indexes"
+                return jsonify({"success": False, "error": error}), 400
+
+            # Handle problems which could be a list or a string
+            if isinstance(worksheet.problems, str):
+                problems = json.loads(worksheet.problems)
+            else:
+                problems = worksheet.problems
+
+            incorrect_problems = sorted(set(submitted) & set(range(len(problems))))
+            grader.apply_manual_grades(worksheet, incorrect_problems)
+            repository.update_worksheet(worksheet)
 
         return jsonify({"success": True})
     except Exception as e:

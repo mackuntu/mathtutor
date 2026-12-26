@@ -1,9 +1,11 @@
 """POST /api/grade and PATCH /api/grade/<id>, with the Claude call faked."""
 
 import io
+import threading
 
 import pytest
 
+from src.database import PostgresRepository
 from src.database.models import Child, Worksheet
 from src.device_tokens import issue_token
 from src.grader import reader
@@ -120,6 +122,9 @@ def test_grade_by_serial_marks_tallies_and_saves(
         "correct_answer": "7 R2",
         "mark": "wrong",
         "box": BOX,
+        "text": "23 ÷ 3",
+        "read_answer": "7 R3",
+        "corrected": False,
     }
 
     saved = repository.get_worksheet(worksheet.id)
@@ -358,13 +363,171 @@ def test_patch_back_to_check_reopens_review(client, token, graded, repository):
         {"marks": {"3": "maybe"}},
         {"marks": {"x": "right"}},
         {"marks": {"99": "right"}},
+        {"marks": {"0": "right"}},
+        {"marks": {"²": "right"}},  # str.isdigit() is true, int() fails
+        {"marks": {"9" * 5000: "right"}},  # too long for int()
         {"marks": ["right"]},
+        {"marks": ["right"], "answers": {"3": "1/2"}},
     ],
 )
 def test_patch_rejects_bad_marks(client, token, graded, body):
     response = patch(client, token, graded.id, body)
     assert response.status_code == 400
     assert response.get_json()["error"] == "bad_marks"
+
+
+def test_problem_text_is_the_printed_problem(
+    client, token, worksheet, repository, fake_reader
+):
+    """Text and prompt; a visual has only a prompt and older rows are strings."""
+    worksheet.problems = [
+        {"text": "1/2 ◯ 1/3", "kind": "expression", "prompt": "Compare (> < =)"},
+        {"text": "", "kind": "visual", "svg": "<svg/>", "prompt": "Read the time"},
+        "4 + 4",
+        {"type": "addition"},
+    ]
+    repository.update_worksheet(worksheet)
+    fake_reader(read(worksheet.serial, ("5", "high")))
+
+    body = post_photo(client, token).get_json()
+
+    assert [p["text"] for p in body["problems"]] == [
+        "1/2 ◯ 1/3 · Compare (> < =)",
+        "Read the time",
+        "4 + 4",
+        "",
+    ]
+
+
+def test_typed_answer_is_marked_and_keeps_what_was_read(
+    client, token, graded, repository
+):
+    body = patch(client, token, graded.id, {"answers": {"4": " 7r2 "}}).get_json()
+
+    problem = body["problems"][3]
+    assert (problem["kid_answer"], problem["mark"]) == ("7r2", "right")
+    assert (problem["read_answer"], problem["corrected"]) == ("8", True)
+    assert body["tally"] == {"right": 3, "wrong": 0, "check": 1}
+    stored = repository.get_worksheet(graded.id).grading["problems"]
+    assert stored[3]["read_answer"] == "8" and stored[3]["auto_mark"] == "wrong"
+    assert "read_answer" not in stored[0]
+
+    # A second correction still remembers the reader's answer, not the first one.
+    body = patch(client, token, graded.id, {"answers": {"4": "9"}}).get_json()
+    problem = body["problems"][3]
+    assert (problem["kid_answer"], problem["mark"]) == ("9", "wrong")
+    assert problem["read_answer"] == "8"
+    assert repository.get_worksheet(graded.id).incorrect_problems == [3]
+
+
+def test_typed_answer_where_nothing_was_read(client, token, worksheet, fake_reader):
+    fake_reader(read(worksheet.serial, ("5", "high")))
+    post_photo(client, token)
+
+    body = patch(client, token, worksheet.id, {"answers": {"2": "3:05"}}).get_json()
+
+    problem = body["problems"][1]
+    assert (problem["mark"], problem["corrected"]) == ("right", True)
+    assert problem["read_answer"] is None
+
+
+def test_typed_answer_in_another_form_stays_check(client, token, graded):
+    body = patch(client, token, graded.id, {"answers": {"3": "3/6"}}).get_json()
+    assert body["problems"][2]["mark"] == "check"
+
+
+def test_marks_win_over_answers_for_one_problem(client, token, graded, repository):
+    edits = {"marks": {"3": "right"}, "answers": {"3": "3/6", "4": "7 R2"}}
+
+    body = patch(client, token, graded.id, edits).get_json()
+
+    assert body["tally"] == {"right": 4, "wrong": 0, "check": 0}
+    assert body["problems"][2]["kid_answer"] == "3/6"
+    assert repository.get_worksheet(graded.id).score == 100.0
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        {},
+        ["5"],
+        {"1": ""},
+        {"1": "   "},
+        {"1": 5},
+        {"1": None},
+        {"1": "5" * 41},
+        {"1": "5\n6"},
+        {"1": "5\x00"},
+        {"x": "5"},
+        {"²": "5"},
+        {"99": "5"},
+    ],
+)
+def test_patch_rejects_bad_answers(client, token, graded, answers):
+    response = patch(client, token, graded.id, {"answers": answers})
+    assert response.status_code == 400
+    assert response.get_json()["error"] == "bad_answers"
+
+
+def test_typed_answer_may_be_40_characters(client, token, graded):
+    response = patch(client, token, graded.id, {"answers": {"1": f" {'5' * 40} "}})
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "edits, error",
+    [
+        ({"marks": {"1": "wrong", "99": "right"}, "answers": {"2": "4"}}, "bad_marks"),
+        ({"marks": {"1": "wrong"}, "answers": {"2": "4", "99": "4"}}, "bad_answers"),
+        ({"marks": {"1": "wrong"}, "answers": {"2": ""}}, "bad_answers"),
+    ],
+)
+def test_one_bad_entry_changes_nothing(client, token, graded, repository, edits, error):
+    before = repository.get_worksheet(graded.id)
+
+    response = patch(client, token, graded.id, edits)
+
+    assert response.status_code == 400
+    assert response.get_json()["error"] == error
+    after = repository.get_worksheet(graded.id)
+    assert after.grading == before.grading
+    assert after.incorrect_problems == before.incorrect_problems
+
+
+def overlap(monkeypatch, first, second):
+    """Run ``second`` on its own connection between the read and write of ``first``.
+
+    ``second`` gets half a second to finish; if it is waiting for the row lock
+    it cannot, and finishes once ``first`` has saved.
+    """
+    save = PostgresRepository.update_worksheet
+    thread = threading.Thread(target=second)
+
+    def save_after_second_starts(repository, worksheet):
+        if thread.ident is None:
+            thread.start()
+            thread.join(timeout=0.5)
+        save(repository, worksheet)
+
+    monkeypatch.setattr(
+        PostgresRepository, "update_worksheet", save_after_second_starts
+    )
+    first()
+    thread.join()
+
+
+def test_overlapping_edits_both_survive(
+    app, client, token, graded, repository, monkeypatch
+):
+    overlap(
+        monkeypatch,
+        lambda: patch(client, token, graded.id, {"marks": {"3": "right"}}),
+        lambda: patch(app.test_client(), token, graded.id, {"answers": {"4": "7 R2"}}),
+    )
+
+    saved = repository.get_worksheet(graded.id)
+    assert [p["mark"] for p in saved.grading["problems"]] == ["right"] * 4
+    assert saved.completed and saved.score == 100.0
 
 
 def test_patch_never_photographed_is_404(client, token, worksheet):
@@ -383,6 +546,106 @@ def test_patch_other_owner_is_404(client, token, other_worksheet, repository):
         repository.get_worksheet(other_worksheet.id).grading["problems"][0]["mark"]
         == "check"
     )
+
+
+# --- Manual grading on the site ----------------------------------------------
+
+
+def submit_grades(client, worksheet_id, body):
+    return client.post(f"/worksheets/{worksheet_id}/submit_grades", json=body)
+
+
+def test_manual_grading_rewrites_photo_marks(logged_in, graded, repository):
+    response = submit_grades(
+        logged_in, graded.id, {"incorrect_problems": [0, 2], "completed": True}
+    )
+
+    assert response.get_json() == {"success": True}
+    saved = repository.get_worksheet(graded.id)
+    assert saved.completed and saved.incorrect_problems == [0, 2]
+    problems = saved.grading["problems"]
+    assert [p["mark"] for p in problems] == ["wrong", "right", "wrong", "right"]
+    assert [p["auto_mark"] for p in problems] == ["right", "right", "check", "wrong"]
+
+    # The next edit in the app builds on the manual grades.
+    body = logged_in.patch(
+        f"/api/grade/{graded.id}", json={"marks": {"1": "right"}}
+    ).get_json()
+    assert body["tally"] == {"right": 3, "wrong": 1, "check": 0}
+
+
+def test_manual_grading_waits_for_an_overlapping_edit(
+    app, logged_in, token, graded, repository, monkeypatch
+):
+    def grade_by_hand():
+        cookie = logged_in.get_cookie("session_token").value
+        site = app.test_client()
+        site.set_cookie("session_token", cookie)
+        submit_grades(site, graded.id, {"incorrect_problems": [1]})
+
+    overlap(
+        monkeypatch,
+        lambda: patch(logged_in, token, graded.id, {"answers": {"4": "7 R2"}}),
+        grade_by_hand,
+    )
+
+    saved = repository.get_worksheet(graded.id)
+    assert saved.grading["problems"][3]["kid_answer"] == "7 R2"
+    assert saved.incorrect_problems == [1]
+
+
+def test_manual_grading_without_a_photo(logged_in, worksheet, repository):
+    submit_grades(logged_in, worksheet.id, {"incorrect_problems": [1]})
+
+    saved = repository.get_worksheet(worksheet.id)
+    assert saved.completed and saved.incorrect_problems == [1]
+    assert saved.grading is None and saved.score == 75.0
+
+
+def test_manual_grading_cleans_the_list(logged_in, worksheet, repository):
+    body = {"incorrect_problems": [3, 0, 3, 4, -1]}
+
+    assert submit_grades(logged_in, worksheet.id, body).status_code == 200
+
+    assert repository.get_worksheet(worksheet.id).incorrect_problems == [0, 3]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        None,
+        [],
+        {},
+        {"incorrect_problems": None},
+        {"incorrect_problems": "12"},
+        {"incorrect_problems": {"1": True}},
+        {"incorrect_problems": [0, "1"]},
+        {"incorrect_problems": [1.0]},
+        {"incorrect_problems": [True]},
+        {"incorrect_problems": [None]},
+    ],
+)
+def test_manual_grading_rejects_a_bad_list(logged_in, graded, repository, body):
+    before = repository.get_worksheet(graded.id)
+
+    response = submit_grades(logged_in, graded.id, body)
+
+    assert response.status_code == 400
+    assert response.get_json()["success"] is False
+    assert response.get_json()["error"]
+    after = repository.get_worksheet(graded.id)
+    assert after.grading == before.grading and after.completed == before.completed
+
+
+def test_manual_grading_of_another_owners_sheet_is_refused(
+    logged_in, other_worksheet, repository
+):
+    response = submit_grades(logged_in, other_worksheet.id, {"incorrect_problems": [0]})
+
+    assert response.status_code == 403
+    assert repository.get_worksheet(other_worksheet.id).completed is False
+    missing = submit_grades(logged_in, "nope", {"incorrect_problems": []})
+    assert missing.status_code == 404
 
 
 def test_session_cookie_can_patch(logged_in, graded):

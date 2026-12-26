@@ -85,10 +85,10 @@ Revoke tokens from the same page.
 The iOS app (`ios/`) uses these, with a device token:
 
 - `POST /api/grade` (multipart `photo` JPEG under 4 MB, optional `worksheet_id`) returns marks, boxes and a tally, and saves the result on the worksheet.
-- `PATCH /api/grade/<worksheet_id>` with `{"marks": {"7": "wrong"}}` flips marks.
+- `PATCH /api/grade/<worksheet_id>` with `{"marks": {"7": "wrong"}, "answers": {"9": "10:30"}}` (either or both) sets marks and replaces misread answers, which are then marked again.
 - `GET /api/worksheets/recent` lists recent worksheets for the app's picker.
 
-Contracts and error codes: `docs/superpowers/plans/2026-12-20-photo-grader.md`.
+Contracts and error codes: `docs/superpowers/plans/2026-12-20-photo-grader.md`, extended by `docs/superpowers/plans/2026-12-26-scores-and-corrections.md`.
 To check accuracy on real photos (paid API calls): `python scripts/grade_photo.py photo.jpg --case case.json`.
 
 ## Local development
