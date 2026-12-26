@@ -37,7 +37,8 @@ xcodebuild test -project MathTutorGrader.xcodeproj -scheme MathTutorGrader \
   -destination 'platform=iOS Simulator,name=iPhone 17e'
 ```
 
-To point the app at a local server, expose it over HTTPS (for example with a tunnel)
-and set that URL in Settings, with a token created on that server: iOS App Transport
-Security blocks plain `http://` servers, and the app adds no exception. Local grading
-needs `ANTHROPIC_API_KEY` in `.env`.
+To point the app at a local server, use a token created on that server and set the URL
+in Settings. In the simulator, `http://127.0.0.1:8080` works. On an iPhone, expose the
+server over HTTPS (for example with a tunnel): App Transport Security blocks plain
+`http://` LAN addresses, and the app adds no exception. Local grading needs
+`ANTHROPIC_API_KEY` in `.env`.
