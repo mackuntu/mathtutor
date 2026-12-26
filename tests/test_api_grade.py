@@ -653,3 +653,35 @@ def test_session_cookie_can_patch(logged_in, graded):
         f"/api/grade/{graded.id}", json={"marks": {"3": "wrong"}}
     )
     assert response.status_code == 200
+
+
+def test_submitting_answers_online_rewrites_photo_marks(logged_in, graded, repository):
+    response = logged_in.post(f"/worksheets/{graded.id}/submit", data={"answer_0": "5"})
+
+    assert response.status_code == 302
+    saved = repository.get_worksheet(graded.id)
+    assert saved.completed and saved.incorrect_problems == []
+    assert {p["mark"] for p in saved.grading["problems"]} == {"right"}
+
+
+@pytest.mark.parametrize(
+    "method, path, key",
+    [
+        ("PATCH", "/api/grade/{}", "marks"),
+        ("PATCH", "/api/grade/{}", "answers"),
+        ("POST", "/worksheets/{}/submit_grades", "incorrect_problems"),
+    ],
+)
+def test_deeply_nested_json_is_400(logged_in, graded, method, path, key):
+    depth = 100_000
+    body = f'{{"{key}": ' + "[" * depth + "]" * depth + "}"
+
+    response = logged_in.open(
+        path.format(graded.id),
+        method=method,
+        data=body,
+        content_type="application/json",
+    )
+
+    assert response.status_code == 400
+    assert response.get_json()["error"]

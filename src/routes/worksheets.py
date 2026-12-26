@@ -19,7 +19,7 @@ from ..database.models import Worksheet as WorksheetModel
 from ..grader import service as grader
 from ..problem_generator import ProblemGenerator
 from ..worksheet_service import generate_for_child, render_printable
-from .common import get_current_user
+from .common import get_current_user, json_body
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -225,10 +225,11 @@ def submit_worksheet(worksheet_id):
             else:
                 answers.append(None)
 
-        worksheet.answers = answers
-        worksheet.incorrect_problems = incorrect_problems
-        worksheet.completed = True
-        repository.update_worksheet(worksheet)
+        with repository.locked_worksheet(worksheet_id) as worksheet:
+            if worksheet:
+                worksheet.answers = answers
+                grader.apply_manual_grades(worksheet, incorrect_problems)
+                repository.update_worksheet(worksheet)
         flash("Worksheet submitted successfully!", "success")
     except (TypeError, ValueError):
         flash("Please enter valid numbers for all answers.", "error")
@@ -440,7 +441,7 @@ def submit_grades(worksheet_id):
     if not user:
         return jsonify({"success": False, "error": "Not authenticated"}), 401
 
-    data = request.get_json(silent=True)
+    data = json_body()
     submitted = data.get("incorrect_problems") if isinstance(data, dict) else None
 
     try:
