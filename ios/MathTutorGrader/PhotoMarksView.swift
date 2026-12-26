@@ -1,16 +1,24 @@
 import SwiftUI
 
-/// The photo with ✓/✗/? beside each answer and the right answer under each ✗.
-/// Pinch to zoom, drag to pan, double-tap to reset.
+/// The photo with ✓/✗/? beside each answer, and the right answer beside each ✗ that has room
+/// for it. Tap an answer or a mark to open it, pinch to zoom, drag to pan, double-tap to reset.
 struct PhotoMarksView: View {
     let photo: UIImage
     let problems: [GradedProblem]
     let onOpen: (Int) -> Void
+    private let columns: SheetColumns
 
     @State private var scale: CGFloat = 1
     @State private var lastScale: CGFloat = 1
     @State private var offset: CGSize = .zero
     @State private var lastOffset: CGSize = .zero
+
+    init(photo: UIImage, problems: [GradedProblem], onOpen: @escaping (Int) -> Void) {
+        self.photo = photo
+        self.problems = problems
+        self.onOpen = onOpen
+        columns = SheetColumns(problems)
+    }
 
     private var unplaced: [GradedProblem] { problems.filter { $0.box == nil } }
 
@@ -22,31 +30,26 @@ struct PhotoMarksView: View {
                 let imageRect = MarkLayout.zoomed(
                     MarkLayout.fittedRect(imageSize: photo.size, in: geometry.size),
                     scale: scale, offset: offset, in: geometry.size)
+                let placed = MarkLayout.place(problems, columns: columns, in: imageRect)
                 ZStack {
                     Image(uiImage: photo)
                         .resizable()
                         .accessibilityLabel("Photo of the worksheet")
                         .frame(width: imageRect.width, height: imageRect.height)
                         .position(x: imageRect.midX, y: imageRect.midY)
-                    ForEach(problems) { problem in
-                        if let box = problem.box {
-                            PhotoMark(problem: problem, box: box, imageRect: imageRect) {
-                                onOpen(problem.number)
-                            }
-                        }
-                    }
-                    // After all marks, so none covers a label.
-                    ForEach(problems) { problem in
-                        if let box = problem.box, problem.showsRightAnswer {
-                            RightAnswerLabel(
-                                text: problem.correctAnswer, box: box,
-                                others: problems.compactMap(\.box), imageRect: imageRect)
-                        }
+                    ForEach(placed) { item in
+                        PhotoMark(placed: item) { onOpen(item.id) }
+                        if let label = item.label { RightAnswerLabel(label: label) }
                     }
                 }
                 .contentShape(Rectangle())
                 .gesture(zoomAndPan)
                 .onTapGesture(count: 2) { resetZoom() }
+                // One handler for the whole photo: marks are too close together to each have
+                // a target large enough for a finger.
+                .onTapGesture { point in
+                    if let number = MarkLayout.problem(at: point, among: placed) { onOpen(number) }
+                }
             }
             .clipped()
             .contentShape(Rectangle())
@@ -85,61 +88,40 @@ struct PhotoMarksView: View {
     }
 }
 
-private extension GradedProblem {
-    /// Old sheets may have no answer key.
-    var showsRightAnswer: Bool { mark == .wrong && !correctAnswer.isEmpty }
-}
-
-struct PhotoMark: View {
-    let problem: GradedProblem
-    let box: Box
-    let imageRect: CGRect
+/// The mark. Taps go to the photo; VoiceOver gets a button over the answer and its mark.
+private struct PhotoMark: View {
+    let placed: PlacedProblem
     let action: () -> Void
 
     var body: some View {
-        let size = MarkLayout.markSize(box, in: imageRect)
-        let center = MarkLayout.markCenter(box, in: imageRect, markSize: size)
-        let target = MarkLayout.tapRect(box, in: imageRect)
-        // Not a Button: that would take drags that start on it, and the marks fill the photo.
-        MarkSymbol(mark: problem.mark, size: size)
-            .position(x: center.x - target.minX, y: center.y - target.minY)
-            .frame(width: target.width, height: target.height)
-            .contentShape(Rectangle())
-            .onTapGesture(perform: action)
+        let mark = placed.mark
+        let frame = placed.answer.union(mark)
+        MarkSymbol(mark: placed.problem.mark, size: mark.width)
+            .position(x: mark.midX - frame.minX, y: mark.midY - frame.minY)
+            .frame(width: frame.width, height: frame.height)
+            .contentShape(.accessibility, Rectangle())
             .accessibilityElement()
-            .accessibilityLabel(problem.spoken)
+            .accessibilityLabel(placed.problem.spoken)
             .accessibilityHint("Opens the editor")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(.default, action)
-            .position(x: target.midX, y: target.midY)
+            .position(x: frame.midX, y: frame.midY)
     }
 }
 
-/// The right answer under a ✗. Part of the photo, so it follows the zoom, not the text size.
+/// The right answer beside a ✗. Part of the photo, so it follows the zoom, not the text size.
 private struct RightAnswerLabel: View {
-    let text: String
-    let box: Box
-    let others: [Box]
-    let imageRect: CGRect
+    let label: AnswerLabel
 
     var body: some View {
-        let fontSize = max(MarkLayout.markSize(box, in: imageRect) / 2, 10)
-        let textSize = (text as NSString).size(
-            withAttributes: [.font: UIFont.systemFont(ofSize: fontSize, weight: .bold)])
-        let rect = MarkLayout.labelRect(
-            box, labelSize: CGSize(width: ceil(textSize.width) + 6, height: ceil(textSize.height)),
-            others: others, in: imageRect)
-        Text(verbatim: text)
-            .font(.system(size: fontSize, weight: .bold))
+        Text(verbatim: label.text)
+            .font(Font(label.font as CTFont))
             .foregroundStyle(.black)
-            .lineLimit(1)
-            .minimumScaleFactor(0.4)
-            .padding(.horizontal, 2)
-            .frame(width: rect.width, height: rect.height)
+            .fixedSize()
+            .frame(width: label.rect.width, height: label.rect.height)
             .background(.white, in: RoundedRectangle(cornerRadius: 3))
             .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Mark.right.color))
-            .position(x: rect.midX, y: rect.midY)
-            .allowsHitTesting(false)
+            .position(x: label.rect.midX, y: label.rect.midY)
             .accessibilityHidden(true)  // the mark's own label says it
     }
 }

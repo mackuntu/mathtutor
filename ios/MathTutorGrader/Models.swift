@@ -42,6 +42,9 @@ struct GradedProblem: Codable, Identifiable, Equatable {
 
     var written: String { kidAnswer ?? "blank" }
 
+    /// Old sheets may have no answer key.
+    var showsRightAnswer: Bool { mark == .wrong && !correctAnswer.isEmpty }
+
     /// For VoiceOver, e.g. "Problem 7, 12 + 5. Wrote 18. Right answer 17. Marked wrong."
     var spoken: String {
         let printed = (text ?? "").isEmpty ? "" : ", \(text ?? "")"
