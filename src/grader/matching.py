@@ -112,9 +112,9 @@ def _match_time(kid: str, hour: int, minute: int) -> Mark:
     kid = re.sub(r"(am|pm|o'?clock)$", "", kid)
     if m := _TIME_KID.match(kid):
         h, mm = int(m.group(1)), int(m.group(2))
-    elif kid.isdigit() and len(kid) in (3, 4):
+    elif kid.isdecimal() and len(kid) in (3, 4):
         h, mm = int(kid[:-2]), int(kid[-2:])
-    elif kid.isdigit() and len(kid) <= 2:
+    elif kid.isdecimal() and len(kid) <= 2:
         # A bare hour ("3") only means 3:00.
         h, mm = int(kid), 0
     else:

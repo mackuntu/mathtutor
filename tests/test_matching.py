@@ -133,6 +133,12 @@ def test_blank_answer_is_check(kid):
     assert match_answer(kid, "12") == "check"
 
 
+@pytest.mark.parametrize("key", ["12", "3:05", "1/2", "7 R2", "0.5", "<"])
+def test_superscript_digit_is_check(key):
+    """str.isdigit() is true for a superscript digit, which int() can't parse."""
+    assert match_answer("²", key) == "check"
+
+
 @pytest.mark.parametrize("key", [None, "", " "])
 def test_missing_key_is_check(key):
     assert match_answer("12", key) == "check"
