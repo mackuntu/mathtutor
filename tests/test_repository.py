@@ -5,7 +5,7 @@ from datetime import datetime
 
 import pytest
 
-from src.database.models import Child, Session, User, Worksheet
+from src.database.models import Child, ChildTotals, Session, User, Worksheet
 from tests.conftest import assert_test_database
 
 
@@ -113,6 +113,86 @@ def test_update_worksheet_persists_grades(repository, test_worksheet):
 
     assert saved.completed is True
     assert saved.incorrect_problems == [2, 5]
+
+
+def _sheet(repository, child, problems, **fields):
+    worksheet = Worksheet(child_id=child.id, problems=problems, **fields)
+    repository.create_worksheet(worksheet)
+    return worksheet
+
+
+def test_child_totals_add_up_completed_sheets(repository, test_child):
+    _sheet(repository, test_child, ["1 + 1"] * 20, completed=True)
+    _sheet(
+        repository,
+        test_child,
+        ["1 + 1"] * 50,
+        completed=True,
+        incorrect_problems=[0, 7, 49],
+    )
+    _sheet(repository, test_child, ["1 + 1"] * 30)  # not graded
+    _sheet(  # still to review
+        repository,
+        test_child,
+        ["1 + 1"] * 30,
+        grading={"problems": []},
+        incorrect_problems=[1],
+    )
+
+    totals = repository.get_child_totals(test_child.parent_email)[test_child.id]
+
+    assert totals == ChildTotals(sheets=2, right=67, problems=70, needs_review=1)
+    assert totals.to_dict() == {
+        "sheets": 2,
+        "right": 67,
+        "problems": 70,
+        "percent": 95.7,
+        "needs_review": 1,
+    }
+
+
+def test_child_totals_cover_every_child_of_the_parent_only(repository, test_user):
+    repository.create_user(User(email="p2@example.com", name="P2"))
+    ada, bob = _child(test_user.email, "Ada"), _child(test_user.email, "Bob")
+    stranger = _child("p2@example.com", "Other")
+    for child in (ada, bob, stranger):
+        repository.create_child(child)
+    _sheet(repository, ada, ["1 + 1"], completed=True)
+    _sheet(repository, stranger, ["1 + 1"], completed=True)
+
+    assert repository.get_child_totals(test_user.email) == {
+        ada.id: ChildTotals(sheets=1, right=1, problems=1, needs_review=0),
+        bob.id: ChildTotals(sheets=0, right=0, problems=0, needs_review=0),
+    }
+    assert repository.get_child_totals("nobody@example.com") == {}
+
+
+@pytest.mark.parametrize("wrong", [0, 1, 2, 3])
+def test_child_totals_agree_with_the_score_of_one_sheet(repository, test_child, wrong):
+    """Even with more wrong problems recorded than the sheet has."""
+    worksheet = _sheet(
+        repository,
+        test_child,
+        ["1 + 1", "2 + 2"],
+        completed=True,
+        incorrect_problems=list(range(wrong)),
+    )
+
+    totals = repository.get_child_totals(test_child.parent_email)[test_child.id]
+
+    assert totals.right == worksheet.right_count == max(0, 2 - wrong)
+    assert totals.percent == worksheet.score
+
+
+def test_child_totals_skip_rows_whose_problems_are_not_a_list(repository, test_child):
+    legacy = _sheet(repository, test_child, ["1 + 1"], completed=True)
+    legacy.problems = '["1 + 1"]'
+    repository.update_worksheet(legacy)
+    _sheet(repository, test_child, ["1 + 1"], completed=True)
+
+    totals = repository.get_child_totals(test_child.parent_email)[test_child.id]
+
+    assert totals == ChildTotals(sheets=1, right=1, problems=1, needs_review=0)
 
 
 def test_delete_worksheet(repository, test_worksheet):

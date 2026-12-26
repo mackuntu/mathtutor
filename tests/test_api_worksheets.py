@@ -33,8 +33,23 @@ def test_list_children_returns_owner_children_only(
     response = client.get("/api/children", headers=bearer(token))
 
     assert response.status_code == 200
+    totals = {
+        "sheets": 0,
+        "right": 0,
+        "problems": 0,
+        "percent": None,
+        "needs_review": 0,
+    }
     assert response.get_json() == {
-        "children": [{"id": owner_child.id, "name": "Ada", "age": 8, "grade": 3}]
+        "children": [
+            {
+                "id": owner_child.id,
+                "name": "Ada",
+                "age": 8,
+                "grade": 3,
+                "totals": totals,
+            }
+        ]
     }
 
 

@@ -2,6 +2,7 @@
 
 import json
 import uuid
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, timezone
 from typing import Optional
 
@@ -205,12 +206,16 @@ class Worksheet(Model):
         return len(self.problems) if self.problems else 0
 
     @property
+    def right_count(self) -> int:
+        """How many problems are not recorded as wrong."""
+        return max(0, self.problem_count - len(self.incorrect_problems))
+
+    @property
     def score(self) -> float:
         """Calculate the score as a percentage."""
         if not self.completed or not self.problems:
             return 0.0
-        correct = len(self.problems) - len(self.incorrect_problems)
-        return (correct / len(self.problems)) * 100
+        return (self.right_count / len(self.problems)) * 100
 
     @classmethod
     def create(cls, child_id: str, problems: str) -> "Worksheet":
@@ -237,3 +242,24 @@ class Worksheet(Model):
         worksheet.created_at = row["created_at"]
         worksheet.updated_at = row["updated_at"]
         return worksheet
+
+
+@dataclass(frozen=True)
+class ChildTotals:
+    """A child's running score: every completed sheet, added up."""
+
+    sheets: int
+    right: int
+    problems: int
+    needs_review: int  # Photo-graded sheets not counted yet
+
+    @property
+    def percent(self) -> Optional[float]:
+        """Problems right out of problems done, or None before the first."""
+        if not self.problems:
+            return None
+        return round((self.right / self.problems) * 100, 1)
+
+    def to_dict(self) -> dict:
+        """The JSON shape the API returns."""
+        return {**asdict(self), "percent": self.percent}

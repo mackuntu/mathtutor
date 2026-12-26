@@ -63,6 +63,17 @@ def _not_found() -> GradeError:
     return GradeError(404, "not_found", "Worksheet not found.")
 
 
+def _owned_photo_graded(
+    repository: PostgresRepository, worksheet: Optional[Worksheet], owner_email: str
+):
+    """(worksheet, child) if the owner's child has this sheet and it was graded
+    from a photo, else 404."""
+    found = _owned(repository, worksheet, owner_email)
+    if found is None or found[0].grading is None:
+        raise _not_found()
+    return found
+
+
 def _key(worksheet: Worksheet, number: int) -> Optional[str]:
     answers = worksheet.correct_answers or []
     if number > len(answers) or answers[number - 1] is None:
@@ -90,8 +101,12 @@ def _apply_score(worksheet: Worksheet) -> None:
 
 
 def build_result(worksheet: Worksheet, child: Child) -> dict:
-    """The GradeResult the app shows (see the scores-and-corrections plan)."""
+    """The GradeResult the app shows (see the scores-and-corrections plan).
+
+    Call it after saving: the child's totals are read from the database.
+    """
     grading = worksheet.grading
+    totals = PostgresRepository().get_child_totals(child.parent_email)
     problems = [
         {
             "number": p["number"],
@@ -109,7 +124,9 @@ def build_result(worksheet: Worksheet, child: Child) -> dict:
     return {
         "worksheet_id": worksheet.id,
         "serial": worksheet.serial_number,
+        "child_id": child.id,
         "child_name": child.name,
+        "child_totals": totals[child.id].to_dict(),
         "graded_at": grading["graded_at"],
         "tally": {m: sum(p["mark"] == m for p in problems) for m in MARKS},
         "problems": problems,
@@ -200,6 +217,13 @@ def grade_photo(
     return build_result(worksheet, child)
 
 
+def stored_result(worksheet_id: str, owner_email: str) -> dict:
+    """The saved GradeResult of a photo-graded sheet, to open it again."""
+    repository = PostgresRepository()
+    worksheet = repository.get_worksheet(worksheet_id)
+    return build_result(*_owned_photo_graded(repository, worksheet, owner_email))
+
+
 def _valid_mark(mark) -> Optional[str]:
     return mark if mark in MARKS else None
 
@@ -253,10 +277,7 @@ def apply_edits(
     """
     repository = PostgresRepository()
     with repository.locked_worksheet(worksheet_id) as locked:
-        found = _owned(repository, locked, owner_email)
-        if found is None or found[0].grading is None:
-            raise _not_found()
-        worksheet, child = found
+        worksheet, child = _owned_photo_graded(repository, locked, owner_email)
         by_number = {p["number"]: p for p in worksheet.grading["problems"]}
         for edits, error in ((marks, "bad_marks"), (answers, "bad_answers")):
             unknown = sorted(set(edits) - set(by_number))

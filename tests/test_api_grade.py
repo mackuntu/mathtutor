@@ -1,4 +1,4 @@
-"""POST /api/grade and PATCH /api/grade/<id>, with the Claude call faked."""
+"""POST /api/grade, GET and PATCH /api/grade/<id>, with the Claude call faked."""
 
 import io
 import threading
@@ -114,6 +114,7 @@ def test_grade_by_serial_marks_tallies_and_saves(
     assert body["worksheet_id"] == worksheet.id
     assert body["serial"] == worksheet.serial
     assert body["child_name"] == "Ada"
+    assert body["child_id"] == worksheet.child_id
     assert body["tally"] == {"right": 2, "wrong": 1, "check": 1}
     assert [p["mark"] for p in body["problems"]] == ["right", "right", "check", "wrong"]
     assert body["problems"][3] == {
@@ -548,6 +549,90 @@ def test_patch_other_owner_is_404(client, token, other_worksheet, repository):
     )
 
 
+# --- GET ---------------------------------------------------------------------
+
+
+def get_result(client, token, worksheet_id):
+    return client.get(f"/api/grade/{worksheet_id}", headers=bearer(token))
+
+
+def test_get_returns_the_stored_result(client, token, graded):
+    edited = patch(client, token, graded.id, {"answers": {"4": "7 R2"}}).get_json()
+
+    response = get_result(client, token, graded.id)
+
+    assert response.status_code == 200
+    assert response.get_json() == edited
+
+
+def test_get_is_404_without_the_owners_photo_marks(
+    client, token, worksheet, other_worksheet, repository
+):
+    other_worksheet.grading = {"graded_at": 1, "problems": []}
+    repository.update_worksheet(other_worksheet)
+
+    for worksheet_id in (worksheet.id, other_worksheet.id, "nope"):
+        response = get_result(client, token, worksheet_id)
+        assert response.status_code == 404
+        assert response.get_json()["error"] == "not_found"
+
+
+def test_get_requires_auth(client, graded):
+    assert client.get(f"/api/grade/{graded.id}").status_code == 401
+
+
+# --- Running totals ----------------------------------------------------------
+
+
+def totals(sheets, right, problems, percent, needs_review):
+    return {
+        "sheets": sheets,
+        "right": right,
+        "problems": problems,
+        "percent": percent,
+        "needs_review": needs_review,
+    }
+
+
+def listed_totals(client, token):
+    """The only child's totals in GET /api/children."""
+    (child,) = client.get("/api/children", headers=bearer(token)).get_json()["children"]
+    return child["totals"]
+
+
+def test_totals_follow_a_sheet_from_review_to_deletion(
+    client, token, graded, repository
+):
+    assert listed_totals(client, token) == totals(0, 0, 0, None, 1)
+
+    body = patch(client, token, graded.id, {"marks": {"3": "right"}}).get_json()
+    assert body["child_totals"] == totals(1, 3, 4, 75.0, 0)
+    assert listed_totals(client, token) == body["child_totals"]
+
+    body = patch(client, token, graded.id, {"marks": {"1": "check"}}).get_json()
+    assert body["child_totals"] == totals(0, 0, 0, None, 1)
+
+    patch(client, token, graded.id, {"marks": {"1": "right"}})
+    repository.delete_worksheet(graded.id)
+    assert listed_totals(client, token) == totals(0, 0, 0, None, 0)
+
+
+def test_grading_a_sheet_again_replaces_its_score(
+    client, token, worksheet, child, repository, fake_reader
+):
+    repository.create_worksheet(
+        Worksheet(child_id=child.id, problems=["1 + 1"] * 6, completed=True)
+    )
+    right = [(answer, "high") for answer in KEY]
+    fake_reader(read(worksheet.serial, *right[:3], ("8", "high")))
+    first = post_photo(client, token).get_json()
+    fake_reader(read(worksheet.serial, *right))
+    second = post_photo(client, token).get_json()
+
+    assert first["child_totals"] == totals(2, 9, 10, 90.0, 0)
+    assert second["child_totals"] == totals(2, 10, 10, 100.0, 0)
+
+
 # --- Manual grading on the site ----------------------------------------------
 
 
@@ -600,6 +685,8 @@ def test_manual_grading_without_a_photo(logged_in, worksheet, repository):
     saved = repository.get_worksheet(worksheet.id)
     assert saved.completed and saved.incorrect_problems == [1]
     assert saved.grading is None and saved.score == 75.0
+    (counted,) = repository.get_child_totals(OWNER).values()
+    assert counted.to_dict() == totals(1, 3, 4, 75.0, 0)
 
 
 def test_manual_grading_cleans_the_list(logged_in, worksheet, repository):
