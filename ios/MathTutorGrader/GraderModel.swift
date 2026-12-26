@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Drives one grading session: upload, picker fallback, results, mark flips.
+/// Drives one grading session: upload, picker fallback, result.
 @MainActor
 final class GraderModel: ObservableObject {
     enum Phase: Equatable {
@@ -12,7 +12,8 @@ final class GraderModel: ObservableObject {
     }
 
     @Published private(set) var phase: Phase = .idle
-    @Published private(set) var result: GradeResult?
+    /// The graded sheet, set in the `result` phase.
+    @Published private(set) var editor: ResultEditor?
     @Published private(set) var photo: UIImage?
     @Published private(set) var recent: [RecentWorksheet] = []
     @Published private(set) var loadingRecent = false
@@ -30,7 +31,7 @@ final class GraderModel: ObservableObject {
     /// New photo from the camera or library.
     func grade(_ image: UIImage) async {
         photo = image
-        result = nil
+        editor = nil
         jpeg = prepare(image)
         await upload(worksheetId: nil)
     }
@@ -50,35 +51,9 @@ final class GraderModel: ObservableObject {
         }
     }
 
-    /// Tap on a mark: cycle it locally at once, then save; revert if saving fails.
-    func flip(_ number: Int) async {
-        guard let current = result, let previous = mark(of: number) else { return }
-        let next = previous.next
-        setMark(number, to: next)
-        do {
-            _ = try await api.setMarks(worksheetId: current.worksheetId, marks: [number: next])
-        } catch {
-            // Undo only if nothing changed this mark since (a later tap wins).
-            if mark(of: number) == next { setMark(number, to: previous) }
-            errorMessage = "Couldn't save the change. \(error.localizedDescription)"
-        }
-    }
-
-    private func mark(of number: Int) -> Mark? {
-        result?.problems.first { $0.number == number }?.mark
-    }
-
-    private func setMark(_ number: Int, to mark: Mark) {
-        guard var current = result,
-            let index = current.problems.firstIndex(where: { $0.number == number })
-        else { return }
-        current.problems[index].mark = mark
-        result = current
-    }
-
     func reset() {
         phase = .idle
-        result = nil
+        editor = nil
         photo = nil
         jpeg = nil
     }
@@ -88,7 +63,8 @@ final class GraderModel: ObservableObject {
         let before = phase
         phase = .grading
         do {
-            result = try await api.grade(jpeg: jpeg, worksheetId: worksheetId)
+            let result = try await api.grade(jpeg: jpeg, worksheetId: worksheetId)
+            editor = ResultEditor(result: result, api: api)
             phase = .result
         } catch APIError.needsPicker(let serial) {
             phase = .picking(serial: serial)

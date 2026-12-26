@@ -86,16 +86,32 @@ final class APIClientTests: XCTestCase {
         XCTAssertTrue(String(decoding: body, as: UTF8.self).hasSuffix("--B--\r\n"))
     }
 
-    func testSetMarksSendsPatchWithStringKeys() async throws {
+    func testEditSendsPatchWithStringKeys() async throws {
         respond(200, ModelsTests.gradeJSON)
 
-        _ = try await client.setMarks(worksheetId: "w-1", marks: [7: .wrong])
+        _ = try await client.edit(
+            worksheetId: "w-1", edits: GradeEdits(marks: [7: .wrong], answers: [9: "10:30"]))
 
         let request = try XCTUnwrap(StubProtocol.requests.first)
         XCTAssertEqual(request.httpMethod, "PATCH")
         XCTAssertEqual(request.url?.path, "/api/grade/w-1")
-        let json = try JSONSerialization.jsonObject(with: request.httpBody ?? Data())
-        XCTAssertEqual(json as? [String: [String: String]], ["marks": ["7": "wrong"]])
+        XCTAssertEqual(
+            try sentJSON(), ["marks": ["7": "wrong"], "answers": ["9": "10:30"]])
+    }
+
+    func testEditSendsOnlyNonEmptyKeys() async throws {
+        respond(200, ModelsTests.gradeJSON)
+
+        _ = try await client.edit(worksheetId: "w-1", edits: GradeEdits(marks: [7: .right]))
+        XCTAssertEqual(try sentJSON(), ["marks": ["7": "right"]])
+
+        _ = try await client.edit(worksheetId: "w-1", edits: GradeEdits(answers: [9: "4"]))
+        XCTAssertEqual(try sentJSON(), ["answers": ["9": "4"]])
+    }
+
+    private func sentJSON() throws -> [String: [String: String]]? {
+        let body = StubProtocol.requests.last?.httpBody ?? Data()
+        return try JSONSerialization.jsonObject(with: body) as? [String: [String: String]]
     }
 
     func testRecentWorksheets() async throws {

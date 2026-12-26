@@ -8,20 +8,19 @@ struct Box: Codable, Equatable {
 enum Mark: String, Codable, CaseIterable {
     case right, wrong, check
 
-    /// Tap order on the result screen: ✓ → ✗ → ? → ✓.
-    var next: Mark {
-        switch self {
-        case .right: return .wrong
-        case .wrong: return .check
-        case .check: return .right
-        }
-    }
-
     var symbol: String {
         switch self {
         case .right: return "✓"
         case .wrong: return "✗"
         case .check: return "?"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .right: return "Right"
+        case .wrong: return "Wrong"
+        case .check: return "To check"
         }
     }
 }
@@ -30,28 +29,29 @@ struct GradedProblem: Codable, Identifiable, Equatable {
     let number: Int
     let kidAnswer: String?
     let correctAnswer: String
-    var mark: Mark
+    let mark: Mark
     let box: Box?
+    // Added with typed corrections: nil from an older server.
+    /// The problem as printed, or "".
+    var text: String?
+    /// What the reader read, before the owner typed an answer.
+    var readAnswer: String?
+    var corrected: Bool?
 
     var id: Int { number }
+
+    var written: String { kidAnswer ?? "blank" }
+
+    /// For VoiceOver, e.g. "Problem 7, 12 + 5. Wrote 18. Right answer 17. Marked wrong."
+    var spoken: String {
+        let printed = (text ?? "").isEmpty ? "" : ", \(text ?? "")"
+        return "Problem \(number)\(printed). Wrote \(written). "
+            + "Right answer \(correctAnswer). Marked \(mark.title.lowercased())."
+    }
 }
 
 struct Tally: Codable, Equatable {
     let right, wrong, check: Int
-
-    init(right: Int, wrong: Int, check: Int) {
-        self.right = right
-        self.wrong = wrong
-        self.check = check
-    }
-
-    init(_ problems: [GradedProblem]) {
-        self.init(
-            right: problems.filter { $0.mark == .right }.count,
-            wrong: problems.filter { $0.mark == .wrong }.count,
-            check: problems.filter { $0.mark == .check }.count
-        )
-    }
 
     /// e.g. "46 ✓ · 2 ✗ · 2 ?"
     var summary: String { "\(right) ✓ · \(wrong) ✗ · \(check) ?" }
@@ -63,10 +63,13 @@ struct GradeResult: Codable, Equatable {
     let childName: String?
     let gradedAt: Int
     let tally: Tally
-    var problems: [GradedProblem]
+    let problems: [GradedProblem]
+}
 
-    /// Tally from the current marks (reflects local flips before the server answers).
-    var currentTally: Tally { Tally(problems) }
+/// The owner's corrections, by problem number. A mark wins over an answer for the same problem.
+struct GradeEdits: Equatable {
+    var marks: [Int: Mark] = [:]
+    var answers: [Int: String] = [:]
 }
 
 struct RecentWorksheet: Codable, Identifiable, Equatable {
