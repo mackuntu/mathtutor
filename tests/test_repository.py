@@ -252,3 +252,10 @@ def test_create_user_if_absent_keeps_existing_row(repository):
 
     assert repository.get_user_by_email("a@example.com").name == "Ann"
     assert repository.get_user_by_email("b@example.com").name == "Bob"
+
+
+def test_child_totals_are_zero_for_an_unknown_child(repository, test_child):
+    totals = repository.get_child_totals(test_child.parent_email)
+
+    assert "nope" not in totals
+    assert totals["nope"] == ChildTotals()

@@ -772,3 +772,35 @@ def test_deeply_nested_json_is_400(logged_in, graded, method, path, key):
 
     assert response.status_code == 400
     assert response.get_json()["error"]
+
+
+def test_child_deleted_while_the_photo_is_read_is_404(
+    client, token, worksheet, repository, monkeypatch
+):
+    def read_slowly(_jpeg):
+        repository.delete_child(worksheet.child_id)
+        return read(worksheet.serial, ("5", "high"))
+
+    monkeypatch.setattr(reader, "transcribe", read_slowly)
+
+    response = post_photo(client, token, worksheet_id=worksheet.id)
+
+    assert response.status_code == 404
+    assert response.get_json()["error"] == "not_found"
+
+
+@pytest.mark.parametrize(
+    "method, path",
+    [
+        ("GET", "/api/worksheets/recent?child_id=%00"),
+        ("GET", "/api/grade/%00"),
+        ("PATCH", "/api/grade/%00"),
+    ],
+)
+def test_nul_in_an_id_is_400(client, token, method, path):
+    response = client.open(
+        path, method=method, headers=bearer(token), json={"marks": {"1": "right"}}
+    )
+
+    assert response.status_code == 400
+    assert response.get_json()["error"] == "bad_request"

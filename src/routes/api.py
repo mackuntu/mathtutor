@@ -1,6 +1,9 @@
 """JSON API routes for device clients (Raspberry Pi, iOS app)."""
 
+import logging
+
 from flask import Blueprint, g, jsonify, request
+from psycopg import DataError
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from .. import worksheet_service
@@ -8,6 +11,8 @@ from ..grader import service as grader
 from ..database import PostgresRepository
 from ..device_tokens import require_api_auth
 from .common import json_body
+
+logger = logging.getLogger(__name__)
 
 bp = Blueprint("api", __name__, url_prefix="/api")
 
@@ -103,6 +108,13 @@ def recent_worksheets():
 @bp.errorhandler(grader.GradeError)
 def _grade_error(error: grader.GradeError):
     return jsonify(error.body()), error.status
+
+
+@bp.errorhandler(DataError)
+def _bad_value(error: DataError):
+    """Postgres can't take a value from the request, such as an id with a NUL."""
+    logger.warning("Rejected a request value: %s", error)
+    return jsonify({"error": "bad_request", "message": "Invalid value."}), 400
 
 
 @bp.errorhandler(RequestEntityTooLarge)

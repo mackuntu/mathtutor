@@ -1,5 +1,6 @@
 """Postgres-backed repository for all MathTutor persistence."""
 
+from collections import defaultdict
 from contextlib import contextmanager
 from datetime import date
 from typing import Dict, Iterator, List, Optional, Tuple
@@ -80,6 +81,7 @@ class PostgresRepository:
 
         Uses the same rules as ``Worksheet.score`` and ``needs_review``. Legacy
         rows whose problems are not a JSON array cannot be counted: skipped.
+        Any other id gives zeros, such as a child added or deleted meanwhile.
         """
         rows = _all(
             "SELECT c.id, "
@@ -97,15 +99,15 @@ class PostgresRepository:
             "WHERE c.parent_email = %s GROUP BY c.id",
             (parent_email,),
         )
-        return {
-            row["id"]: ChildTotals(
+        totals = defaultdict(ChildTotals)
+        for row in rows:
+            totals[row["id"]] = ChildTotals(
                 sheets=row["sheets"],
                 right=row["right"],
                 problems=row["problems"],
                 needs_review=row["needs_review"],
             )
-            for row in rows
-        }
+        return totals
 
     def create_child(self, child: Child) -> None:
         get_conn().execute(

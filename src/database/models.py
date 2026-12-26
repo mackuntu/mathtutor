@@ -248,10 +248,10 @@ class Worksheet(Model):
 class ChildTotals:
     """A child's running score: every completed sheet, added up."""
 
-    sheets: int
-    right: int
-    problems: int
-    needs_review: int  # Photo-graded sheets not counted yet
+    sheets: int = 0
+    right: int = 0
+    problems: int = 0
+    needs_review: int = 0  # Photo-graded sheets not counted yet
 
     @property
     def percent(self) -> Optional[float]:

@@ -107,6 +107,8 @@ def build_result(worksheet: Worksheet, child: Child) -> dict:
     """
     grading = worksheet.grading
     totals = PostgresRepository().get_child_totals(child.parent_email)
+    if child.id not in totals:  # Deleted, with its sheets, during the read.
+        raise _not_found()
     problems = [
         {
             "number": p["number"],
