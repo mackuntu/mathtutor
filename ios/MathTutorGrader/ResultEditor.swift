@@ -51,6 +51,15 @@ final class ResultEditor: ObservableObject {
         }
     }
 
+    /// Shows edits made to this sheet elsewhere in the app. An edit made here meanwhile is newer.
+    func refresh() async {
+        let before = result
+        guard let stored = try? await api.result(worksheetId: before.worksheetId),
+            !saving, result == before
+        else { return }
+        result = stored
+    }
+
     /// True when saved; the server's result has then replaced the local one.
     private func save(_ edits: GradeEdits) async -> Bool {
         guard !saving else { return false }

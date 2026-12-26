@@ -67,6 +67,42 @@ struct GradeResult: Codable, Equatable {
     let gradedAt: Int
     let tally: Tally
     let problems: [GradedProblem]
+    // Added with running scores: nil from an older server.
+    var childId: String?
+    /// The child's running score after this result.
+    var childTotals: ChildTotals?
+
+    /// e.g. "Ada in all: 540 of 600 right (90%) · 12 sheets"
+    var runningTotal: String? {
+        guard let childTotals else { return nil }
+        let who = childName.map { "\($0) in all" } ?? "In all"
+        guard let percent = childTotals.percentText else { return "\(who): no sheets counted yet" }
+        return "\(who): \(childTotals.rightText) (\(percent)) · \(childTotals.sheetsText)"
+    }
+}
+
+/// A child's running score. Only sheets without a "?" count.
+struct ChildTotals: Codable, Hashable {
+    let sheets, right, problems: Int
+    /// nil until a sheet counts.
+    let percent: Double?
+    /// Sheets that don't count yet because of a "?".
+    let needsReview: Int
+
+    /// e.g. "90%" or "87.5%"
+    var percentText: String? {
+        percent.map { $0.formatted(.number.precision(.fractionLength(0...1))) + "%" }
+    }
+
+    var rightText: String { "\(right) of \(problems) right" }
+    var sheetsText: String { sheets == 1 ? "1 sheet" : "\(sheets) sheets" }
+}
+
+struct ChildSummary: Codable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    /// nil from an older server.
+    var totals: ChildTotals?
 }
 
 /// The owner's corrections, by problem number. A mark wins over an answer for the same problem.
@@ -75,15 +111,32 @@ struct GradeEdits: Equatable {
     var answers: [Int: String] = [:]
 }
 
-struct RecentWorksheet: Codable, Identifiable, Equatable {
+struct RecentWorksheet: Codable, Identifiable, Hashable {
     let id: String
     let serial: String
     let childName: String
     let createdAt: Int
     let problemCount: Int
     let status: String
+    // Added with running scores: nil from an older server.
+    var childId: String?
+    /// nil unless graded.
+    var right: Int?
+    /// Graded from a photo, so its marks can be opened.
+    var hasMarks: Bool?
 
     var createdDate: Date { Date(timeIntervalSince1970: TimeInterval(createdAt)) }
+
+    var statusText: String {
+        switch status {
+        case "graded": return "graded"
+        case "needs_review": return "needs review"
+        default: return "not graded"
+        }
+    }
+
+    /// e.g. "46 of 50 right", or why there is no score.
+    var score: String { right.map { "\($0) of \(problemCount) right" } ?? statusText }
 }
 
 struct APIErrorBody: Codable, Equatable {

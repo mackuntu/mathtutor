@@ -37,6 +37,11 @@ struct ResultView: View {
                 .font(.title2.monospacedDigit().bold())
                 .accessibilityLabel(
                     "\(tally.right) right, \(tally.wrong) wrong, \(tally.check) to check")
+            if let runningTotal = editor.result.runningTotal {
+                Text(runningTotal)
+                    .font(.subheadline)
+                    .multilineTextAlignment(.center)
+            }
             Text("\(editor.result.serial) · tap an answer to correct it")
                 .font(.caption)
                 .foregroundStyle(.secondary)

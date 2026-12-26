@@ -1,8 +1,9 @@
 # MathTutor Grader (iOS)
 
 SwiftUI iPhone app: photograph a filled-in MathTutor worksheet and see ✓ / ✗ / ? beside
-each answer, with a tally. The site does the reading (Claude Sonnet 5.5) and the marking;
-the app never holds the Claude API key. Design: `docs/superpowers/specs/2026-11-08-photo-grader-design.md`.
+each answer, with a tally and the child's running score. The site does the reading (Claude Sonnet 5.5) and the marking;
+the app never holds the Claude API key. Design: `docs/superpowers/specs/2026-11-08-photo-grader-design.md`
+and `docs/superpowers/specs/2026-12-26-scores-and-corrections-design.md`.
 
 ## Install on your iPhone
 
@@ -20,9 +21,10 @@ For TestFlight instead, use **Product → Archive** and upload from the Organize
 
 - **Take photo** (or **Choose from library**). Keep the whole sheet, including the serial
   at the top right, in the frame.
-- Wait about 15 seconds. The result shows the photo with marks and a tally such as
-  `46 ✓ · 2 ✗ · 2 ?`. `?` means blank, unclear, or the same value in a different form
-  (for example `2/4` for `1/2`).
+- Wait about 15 seconds; you can look at **Scores** meanwhile. The result shows the photo
+  with marks, a tally such as `46 ✓ · 2 ✗ · 2 ?`, and the child's running score, such as
+  "Ada in all: 540 of 600 right (90%) · 12 sheets". `?` means blank, unclear, or the same
+  value in a different form (for example `2/4` for `1/2`).
 - **Photo** shows the right answer beside each ✗ that has room for it; zoom in to see the
   others. Pinch to zoom, drag to pan, double-tap to reset. **Answers** lists every problem
   with what the child wrote and the right answer, grouped Wrong, To check, Right.
@@ -37,6 +39,12 @@ For TestFlight instead, use **Product → Archive** and upload from the Organize
 - If the serial can't be read or matched, pick the worksheet from the recent list.
 - The result appears in the worksheet's history on the site. A sheet with any `?` shows
   as "Needs review" and isn't scored until every mark is ✓ or ✗.
+- **Scores** lists each child's percentage, problems right, sheets counted, and how many
+  sheets still need review. Pull down to reload. Tap a child for their sheets, newest first.
+  A sheet graded from a photo opens with its answers, so you can still correct it; photos
+  are not stored, so none is shown. Sheets graded only on the site count but don't open here.
+- Scores needs a site version that adds them up. With an older one it says "The site needs
+  updating"; grading still works.
 
 ## Develop
 

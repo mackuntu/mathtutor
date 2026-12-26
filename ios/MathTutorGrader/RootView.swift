@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Home: take or pick a photo, then show the result (or the worksheet picker).
+/// The two tabs. It owns the grading session, so an upload or a result outlives a tab switch,
+/// and shows its errors, so a failed upload is seen from either tab.
 struct RootView: View {
     let api: GraderAPI
     @EnvironmentObject private var settings: AppSettings
@@ -11,6 +12,43 @@ struct RootView: View {
         self.api = api
         _model = StateObject(wrappedValue: GraderModel(api: api))
     }
+
+    var body: some View {
+        TabView {
+            GradeView(model: model, showSettings: $showSettings)
+                .tabItem { Label("Grade", systemImage: "doc.text.viewfinder") }
+            ScoresView(api: api, showSettings: $showSettings)
+                .tabItem { Label("Scores", systemImage: "chart.bar.fill") }
+        }
+        .sheet(isPresented: $showSettings) { SettingsView(api: api) }
+        .alert(
+            "Something went wrong",
+            isPresented: Binding(
+                get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } }),
+            actions: { Button("OK") { model.errorMessage = nil } },
+            message: { Text(model.errorMessage ?? "") }
+        )
+        .onAppear { if !settings.hasToken { showSettings = true } }
+    }
+}
+
+struct SettingsButton: View {
+    @Binding var showSettings: Bool
+
+    var body: some View {
+        Button {
+            showSettings = true
+        } label: {
+            Image(systemName: "gearshape")
+        }
+        .accessibilityLabel("Settings")
+    }
+}
+
+/// Take or pick a photo, then show the result (or the worksheet picker).
+struct GradeView: View {
+    @ObservedObject var model: GraderModel
+    @Binding var showSettings: Bool
 
     var body: some View {
         NavigationStack {
@@ -24,24 +62,12 @@ struct RootView: View {
                         }
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            showSettings = true
-                        } label: {
-                            Image(systemName: "gearshape")
-                        }
-                        .accessibilityLabel("Settings")
+                        SettingsButton(showSettings: $showSettings)
                     }
                 }
         }
-        .sheet(isPresented: $showSettings) { SettingsView(api: api) }
-        .alert(
-            "Something went wrong",
-            isPresented: Binding(
-                get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } }),
-            actions: { Button("OK") { model.errorMessage = nil } },
-            message: { Text(model.errorMessage ?? "") }
-        )
-        .onAppear { if !settings.hasToken { showSettings = true } }
+        // Back on this tab: the sheet may have been corrected from Scores.
+        .task { await model.editor?.refresh() }
     }
 
     private var title: String {

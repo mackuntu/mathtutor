@@ -9,6 +9,10 @@ final class FakeAPI: GraderAPI {
     var editResults: [Result<GradeResult, Error>] = []
     /// Runs before `edit` answers, to look at the state while saving.
     var whileSaving: (() async -> Void)?
+    /// Answers for `result`, in order.
+    var storedResults: [Result<GradeResult, Error>] = []
+    /// Runs before `result` answers.
+    var whileLoading: (() async -> Void)?
     var recent: [RecentWorksheet] = []
     private(set) var gradeCalls: [(jpeg: Data, worksheetId: String?)] = []
     private(set) var editCalls: [(worksheetId: String, edits: GradeEdits)] = []
@@ -26,7 +30,14 @@ final class FakeAPI: GraderAPI {
         return try editResults.removeFirst().get()
     }
 
-    func recentWorksheets() async throws -> [RecentWorksheet] { recent }
+    func recentWorksheets(childId: String?) async throws -> [RecentWorksheet] { recent }
+
+    func result(worksheetId: String) async throws -> GradeResult {
+        await whileLoading?()
+        return try storedResults.removeFirst().get()
+    }
+
+    func children() async throws -> [ChildSummary] { [] }
 }
 
 @MainActor

@@ -45,7 +45,7 @@ final class GraderModel: ObservableObject {
         loadingRecent = true
         defer { loadingRecent = false }
         do {
-            recent = try await api.recentWorksheets()
+            recent = try await api.recentWorksheets(childId: nil)
         } catch {
             errorMessage = error.localizedDescription
         }

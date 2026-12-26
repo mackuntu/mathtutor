@@ -156,4 +156,29 @@ final class ResultEditorTests: XCTestCase {
         XCTAssertEqual(editor.problem?.number, 2)
         XCTAssertNil(editor.message)
     }
+
+    func testRefreshShowsWhatWasSavedElsewhere() async {
+        let editor = makeEditor(sheet(.check, .right))
+        api.storedResults = [.success(sheet(.wrong, .right)), .failure(APIError.offline)]
+
+        await editor.refresh()
+        XCTAssertEqual(editor.result, sheet(.wrong, .right))
+
+        // Nothing was asked for, so a failure is not worth a message.
+        await editor.refresh()
+        XCTAssertEqual(editor.result, sheet(.wrong, .right))
+        XCTAssertNil(editor.message)
+    }
+
+    func testRefreshNeverReplacesANewerEdit() async {
+        let edited = sheet(.right, .right)
+        let editor = makeEditor(sheet(.check, .right), savesTo: .success(edited))
+        editor.open(1)
+        api.storedResults = [.success(sheet(.check, .right))]
+        api.whileLoading = { await editor.setMark(.right) }
+
+        await editor.refresh()
+
+        XCTAssertEqual(editor.result, edited)
+    }
 }

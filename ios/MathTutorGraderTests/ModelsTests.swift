@@ -54,6 +54,49 @@ final class ModelsTests: XCTestCase {
         XCTAssertEqual(blank.spoken, "Problem 8. Wrote blank. Right answer 4. Marked to check.")
     }
 
+    /// Same for the running score: a server without totals doesn't send these.
+    func testScoreFieldsAreOptional() throws {
+        let old = try APIClient.decoder().decode(GradeResult.self, from: Data(Self.gradeJSON.utf8))
+        XCTAssertNil(old.childId)
+        XCTAssertNil(old.childTotals)
+        XCTAssertNil(old.runningTotal)
+
+        let child = try APIClient.decoder().decode(
+            ChildSummary.self, from: Data(#"{"id": "c1", "name": "Ada", "age": 8}"#.utf8))
+        XCTAssertNil(child.totals)
+
+        let json = Self.gradeJSON.replacingOccurrences(
+            of: #""child_name": "Ada","#,
+            with: """
+                "child_name": "Ada", "child_id": "c1",
+                "child_totals": {"sheets": 0, "right": 0, "problems": 0, "percent": null,
+                                 "needs_review": 1},
+                """)
+        let new = try APIClient.decoder().decode(GradeResult.self, from: Data(json.utf8))
+        XCTAssertEqual(new.childId, "c1")
+        XCTAssertEqual(
+            new.childTotals,
+            ChildTotals(sheets: 0, right: 0, problems: 0, percent: nil, needsReview: 1))
+    }
+
+    func testRunningTotalInWords() {
+        func words(_ totals: ChildTotals, name: String? = "Ada") -> String? {
+            GradeResult(
+                worksheetId: "w", serial: "WS-1", childName: name, gradedAt: 1,
+                tally: Tally(right: 0, wrong: 0, check: 0), problems: [], childTotals: totals
+            ).runningTotal
+        }
+        let many = ChildTotals(sheets: 12, right: 540, problems: 600, percent: 90, needsReview: 0)
+        XCTAssertEqual(words(many), "Ada in all: 540 of 600 right (90%) · 12 sheets")
+        XCTAssertEqual(words(many, name: nil), "In all: 540 of 600 right (90%) · 12 sheets")
+        XCTAssertEqual(
+            words(ChildTotals(sheets: 1, right: 7, problems: 8, percent: 87.5, needsReview: 0)),
+            "Ada in all: 7 of 8 right (87.5%) · 1 sheet")
+        XCTAssertEqual(
+            words(ChildTotals(sheets: 0, right: 0, problems: 0, percent: nil, needsReview: 1)),
+            "Ada in all: no sheets counted yet")
+    }
+
     func testTallySummary() {
         XCTAssertEqual(Tally(right: 2, wrong: 1, check: 0).summary, "2 ✓ · 1 ✗ · 0 ?")
     }
@@ -67,5 +110,22 @@ final class ModelsTests: XCTestCase {
         XCTAssertEqual(recent.childName, "Bob")
         XCTAssertEqual(recent.problemCount, 50)
         XCTAssertEqual(recent.createdDate.timeIntervalSince1970, 100)
+        XCTAssertNil(recent.childId)
+        XCTAssertNil(recent.right)
+        XCTAssertNil(recent.hasMarks)
+    }
+
+    func testWorksheetScoreOrWhyThereIsNone() throws {
+        func score(_ status: String, right: String) throws -> String {
+            let json = """
+                {"id": "w1", "serial": "WS-aaaaaaaa", "child_id": "c1", "child_name": "Bob",
+                 "created_at": 100, "problem_count": 50, "status": "\(status)", "right": \(right),
+                 "has_marks": true}
+                """
+            return try APIClient.decoder().decode(RecentWorksheet.self, from: Data(json.utf8)).score
+        }
+        XCTAssertEqual(try score("graded", right: "46"), "46 of 50 right")
+        XCTAssertEqual(try score("needs_review", right: "null"), "needs review")
+        XCTAssertEqual(try score("ungraded", right: "null"), "not graded")
     }
 }
