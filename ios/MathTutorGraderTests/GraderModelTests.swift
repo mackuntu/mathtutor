@@ -308,6 +308,62 @@ final class MarkLayoutTests: XCTestCase {
         }
     }
 
+    /// Children line up the digits of a column sum, so its answer ends at the right of the box.
+    func testLabelsStayOffTheSignOfTheNextSumWhenAnswersAreAtTheRight() {
+        // Only the longest sheets are shrunk to fit the page, so shorter ones have wider boxes.
+        for (count, boxWidth) in [(50, 0.387), (20, 0.452), (10, 0.452)] {
+            let boxHalf = boxWidth / 2 * 71.6
+            let problems = (1...count).map { number in
+                let (center, width) = (Sheet.center(number), Sheet.answer(number).width)
+                let right = center.x + boxHalf - 1
+                return GradedProblem(
+                    number: number, kidAnswer: "0", correctAnswer: Sheet.answer(number).text,
+                    mark: .wrong,
+                    box: Box(
+                        x0: (right - width) / 390, y0: (center.y - 3.6) / 505, x1: right / 390,
+                        y1: (center.y + 3.6) / 505))
+            }
+            for zoom in [0.8, 1, 1.25, 1.5, 2, 3] {
+                let context = "\(count) problems at \(zoom)x"
+                let imageRect = Sheet.photo.applying(CGAffineTransform(scaleX: zoom, y: zoom))
+                let placed = place(problems, in: imageRect)
+                XCTAssertTrue(placed.contains { $0.label != nil }, context)
+                for item in placed where item.id % 5 != 0 {
+                    // The + or - is at the left edge of the box; its height varies with the row.
+                    let sign = Sheet.shown(
+                        CGRect(
+                            x: Sheet.center(item.id + 1).x - boxHalf, y: 0, width: 5, height: 505),
+                        in: imageRect)
+                    if let label = item.label {
+                        XCTAssertLessThanOrEqual(
+                            label.rect.maxX, sign.minX, "\(item.id) of \(context)")
+                    }
+                }
+            }
+        }
+    }
+
+    func testASheetThatIsNotUprightHasNoLabels() {
+        // Where a point of the sheet is after a quarter turn either way, or half a turn.
+        let turns: [(Double, Double) -> (Double, Double)] = [
+            { (1 - $1, $0) }, { ($1, 1 - $0) }, { (1 - $0, 1 - $1) },
+        ]
+        for turn in turns {
+            let problems = Sheet.problems().map { problem in
+                let box = problem.box!
+                let (a, b) = (turn(box.x0, box.y0), turn(box.x1, box.y1))
+                return GradedProblem(
+                    number: problem.number, kidAnswer: "0", correctAnswer: "7", mark: .wrong,
+                    box: Box(
+                        x0: min(a.0, b.0), y0: min(a.1, b.1), x1: max(a.0, b.0), y1: max(a.1, b.1)))
+            }
+            XCTAssertTrue(place(problems, in: Sheet.photo).allSatisfy { $0.label == nil })
+            // Without two answers side by side there is no telling which way the rows run.
+            let apart = problems.filter { [5, 7, 14].contains($0.number) }
+            XCTAssertTrue(place(apart, in: Sheet.photo).allSatisfy { $0.label == nil })
+        }
+    }
+
     func testLabelIsBesideItsMarkInTheLargestTextThatFits() throws {
         let placed = place(Sheet.problems(), in: Sheet.photo)
         for item in placed {
@@ -319,7 +375,9 @@ final class MarkLayoutTests: XCTestCase {
         // In the first column, from the shortest answer to the longest.
         XCTAssertEqual(placed[0].label?.text, "7")
         XCTAssertEqual(placed[0].label?.font.pointSize, 10)
-        XCTAssertEqual(placed[15].label?.text, "11:15")
+        XCTAssertEqual(placed[10].label?.text, "150")
+        XCTAssertEqual(placed[10].label?.font.pointSize, 10)
+        XCTAssertEqual(placed[15].problem.correctAnswer, "11:15")
         XCTAssertEqual(placed[15].label?.font.pointSize, 8)
         XCTAssertEqual(placed[20].problem.correctAnswer, "16962")
         XCTAssertNil(placed[20].label)
@@ -364,7 +422,9 @@ final class MarkLayoutTests: XCTestCase {
     // MARK: Columns
 
     /// Columns 0.18 apart that lean with the photo: `lean` is how far they move from top to bottom.
-    private func leaning(_ lean: [Double], unlocated: Set<Int> = []) -> SheetColumns {
+    private func leaning(
+        _ lean: [Double], unlocated: Set<Int> = [], halfWidth: Double = 0.02
+    ) -> SheetColumns {
         SheetColumns(
             (1...50).map { number in
                 let (column, y) = ((number - 1) % 5, 0.1 + 0.08 * Double((number - 1) / 5))
@@ -372,7 +432,8 @@ final class MarkLayoutTests: XCTestCase {
                 return GradedProblem(
                     number: number, kidAnswer: "0", correctAnswer: "1", mark: .wrong,
                     box: unlocated.contains(number)
-                        ? nil : Box(x0: x - 0.02, y0: y - 0.01, x1: x + 0.02, y1: y + 0.01))
+                        ? nil
+                        : Box(x0: x - halfWidth, y0: y - 0.01, x1: x + halfWidth, y1: y + 0.01))
             })
     }
 
@@ -382,9 +443,21 @@ final class MarkLayoutTests: XCTestCase {
         for y in [0.1, 0.5, 0.82] {
             let end = try XCTUnwrap(columns.gutterEnd(after: 12, at: y))
             let (own, next) = (0.14 + 0.18 - 0.03 * y, 0.14 + 0.36)
-            XCTAssertEqual(end, next - 0.22 * (next - own), accuracy: 0.0001)
+            XCTAssertEqual(end, next + 0.02 - 0.4 * (next - own), accuracy: 0.0001)
         }
         XCTAssertEqual(columns.gutterEnd(after: 50, at: 0.5), 1)
+    }
+
+    func testALoneAnswerTakesItsLeanFromTheOtherColumns() throws {
+        // All that was located in the fourth column is its last answer.
+        let others = Set(stride(from: 4, to: 49, by: 5))
+        let lean = [0.1, 0.1, 0.1, 0.1, 0.1]
+        let (all, some) = (leaning(lean), leaning(lean, unlocated: others))
+        for y in [0.1, 0.5, 0.82] {
+            XCTAssertEqual(
+                try XCTUnwrap(some.gutterEnd(after: 3, at: y)),
+                try XCTUnwrap(all.gutterEnd(after: 3, at: y)), accuracy: 0.0001)
+        }
     }
 
     func testGutterIsKnownBesideUnlocatedAnswers() throws {
@@ -397,6 +470,10 @@ final class MarkLayoutTests: XCTestCase {
             XCTAssertEqual(
                 try XCTUnwrap(columns.gutterEnd(after: 13, at: 0.3)), all, accuracy: 0.0001)
         }
+        // Wide answers in the middle of their boxes: the print starts 20% left of the center.
+        XCTAssertEqual(
+            try XCTUnwrap(leaning(level, halfWidth: 0.04).gutterEnd(after: 13, at: 0.3)),
+            0.14 + 0.54 - 0.2 * 0.18, accuracy: 0.0001)
         // One column alone says nothing about the next.
         XCTAssertNil(
             leaning(level, unlocated: Set((1...50).filter { ($0 - 1) % 5 != 2 }))
