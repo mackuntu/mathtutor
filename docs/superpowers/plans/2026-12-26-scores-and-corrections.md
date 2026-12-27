@@ -72,17 +72,17 @@ protocol GraderAPI {
     func ping() async throws
     func grade(jpeg: Data, worksheetId: String?) async throws -> GradeResult
     func edit(worksheetId: String, edits: GradeEdits) async throws -> GradeResult   // Part 5, replaces setMarks
-    func recentWorksheets(childId: String?) async throws -> [RecentWorksheet]       // childId: Part 6
-    func result(worksheetId: String) async throws -> GradeResult                    // Part 6
-    func children() async throws -> [ChildSummary]                                  // Part 6
+    func recentWorksheets(childId: String?) async throws -> [RecentWorksheet]       // childId: Part 7
+    func result(worksheetId: String) async throws -> GradeResult                    // Part 7
+    func children() async throws -> [ChildSummary]                                  // Part 7
 }
 ```
 
-`ResultEditor` (`@MainActor ObservableObject`, Part 5) owns one `GradeResult` and saves edits one at a time. The photo flow and the reopened sheet (Part 6) both use it with the same `ResultView(photo: UIImage?, editor:)`. Fields added to existing responses are optional in Swift.
+`ResultEditor` (`@MainActor ObservableObject`, Part 5) owns one `GradeResult` and saves edits one at a time. The photo flow and the reopened sheet (Part 7) both use it with the same `ResultView(photo: UIImage?, editor:)`. Fields added to existing responses are optional in Swift.
 
 ## PRs, in order
 
-Stacked linearly. Parts 3–4 and 5–6 touch different files and are built in parallel against the contracts above.
+Stacked linearly. Parts 3–4 (server) and 5–7 (app) touch different files and are built in parallel against the contracts above.
 
 | Part | Branch | Scope | Depends on | Estimate |
 |---|---|---|---|---|
@@ -91,9 +91,10 @@ Stacked linearly. Parts 3–4 and 5–6 touch different files and are built in p
 | 3 | `scores/corrections-api` | `answers` in PATCH, `text` / `read_answer` / `corrected`, row lock, manual grading keeps marks in step | 2 | 400 lines, 6 files |
 | 4 | `scores/totals` | Totals query, API fields, `GET /api/grade/<id>`, totals on the Children and Past Worksheets pages | 3 | 450 lines, 9 files |
 | 5 | `scores/ios-corrections` | Photo and Answers views, right answer beside ✗, editor with typed answer | contract of 3 | 900 lines, 12 files |
-| 6 | `scores/ios-scores` | Scores tab, child's sheets, reopening a sheet, running total after grading | 5, contract of 4 | 700 lines, 12 files |
+| 6 | `scores/ios-marks` | Taps open the right problem; right-answer labels stay clear of everything else. Split from Part 5 for the line cap | 5 | 700 lines, 6 files |
+| 7 | `scores/ios-scores` | Scores tab, child's sheets, reopening a sheet, running total after grading | 6, contract of 4 | 1,000 lines, 17 files |
 
-Merging deploys the site (Vercel, from `main`). Merge 1 to 6 in order, then install the app.
+Merging deploys the site (Vercel, from `main`). Merge 1 to 7 in order, then install the app.
 
 ## Verification
 
@@ -104,4 +105,24 @@ Merging deploys the site (Vercel, from `main`). Merge 1 to 6 in order, then inst
 
 ## Review
 
-Filled in when the PRs are ready.
+Built as seven PRs, #16 to #22. The app part was split in two (Parts 5 and 6) to stay under the line cap.
+
+**Checked.**
+
+- Server tests pass on every server PR (416 on Part 4), and so do the Pi tests (113) and the app's unit tests (80 on Part 7).
+- The tests for the blank name, the lost edits and the wrong taps fail without their fixes.
+- Generated PDFs were opened and looked at. A 52-character name wraps and the sheet stays on one page.
+- On a local server with a stand-in reader: names, a typed correction, five edits at once, totals before and after, manual grading and deletion. The app's own client code ran the same flow against that server. The site and the app showed the same totals.
+- The app was driven in the simulator with real taps, zoom, VoiceOver activation, failed uploads and a photo that loads late.
+- Label placement was checked on 180 sheets printed from the site's templates (10 to 50 problems), straight, tilted up to 15 degrees, turned, and with answers missing.
+
+**Found in review and fixed.**
+
+- Grading by hand on the site left the photo's marks out of date (Part 3).
+- Malformed ids or JSON, and a child deleted during a read, gave a 500 (Parts 3 and 4).
+- A tap could open the problem in the row below; a right-answer label could cover the next problem or its + sign (Part 6).
+- A failed upload closed an open correction. A photo that loaded late could replace the sheet on screen, or end up with another sheet's marks (Part 7).
+
+**Not checked.** A real iPhone (camera, touch, VoiceOver speech), and real handwriting read by Claude with these features.
+
+**Known limits.** At normal zoom, a right-answer label that would touch something else is left out until you zoom in; a sideways photo has none. If a tilted photo had few answers located, a label can still touch the next problem. The Answers list always shows them. The app lists a child's newest 50 sheets.
