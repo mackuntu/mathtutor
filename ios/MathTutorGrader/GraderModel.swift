@@ -38,10 +38,10 @@ final class GraderModel: ObservableObject {
         self.prepare = prepare
     }
 
-    /// New photo from the camera or library. Ignored while another one is being graded: a slow
-    /// library photo can arrive then, and would get the other sheet's marks.
+    /// New photo from the camera or library. One at a time: another photo must not replace a sheet
+    /// that is being graded, or is shown and maybe being corrected.
     func grade(_ image: UIImage) async {
-        guard phase != .grading else { return }
+        guard phase == .idle else { return }
         photo = image
         editor = nil
         jpeg = prepare(image)
@@ -50,7 +50,7 @@ final class GraderModel: ObservableObject {
 
     /// Owner picked the worksheet after the serial couldn't be used.
     func pick(_ worksheet: RecentWorksheet) async {
-        guard phase != .grading else { return }
+        guard case .picking = phase else { return }
         await upload(worksheetId: worksheet.id)
     }
 
@@ -86,6 +86,7 @@ final class GraderModel: ObservableObject {
         editor = nil
         photo = nil
         jpeg = nil
+        recent = []
         failure = nil
         stopLoadingRecent()
     }

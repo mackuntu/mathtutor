@@ -209,6 +209,38 @@ final class GraderModelTests: XCTestCase {
         XCTAssertNil(model.failure)
     }
 
+    func testAPhotoThatArrivesOverAResultOrThePickerIsIgnored() async {
+        api.gradeResults = [.failure(APIError.needsPicker(serial: nil)), .success(sample)]
+        await model.grade(photo)
+
+        await model.grade(UIImage())
+        XCTAssertEqual(model.phase, .picking(serial: nil))
+        XCTAssertTrue(model.photo === photo)
+
+        await model.pick(sheet)
+        await model.grade(UIImage())
+        XCTAssertEqual(model.phase, .result)
+        XCTAssertNotNil(model.editor)
+        XCTAssertTrue(model.photo === photo)
+        XCTAssertEqual(api.gradeCalls.count, 2)
+    }
+
+    func testThePickerNeverShowsTheListOfAnEarlierPhoto() async {
+        api.gradeResults = Array(repeating: .failure(APIError.needsPicker(serial: nil)), count: 2)
+        api.recent = [sheet]
+        await model.grade(photo)
+        XCTAssertEqual(model.recent, [sheet])
+        model.reset()
+        api.whileLoading = { [model] in
+            let shown = await model?.recent
+            XCTAssertEqual(shown, [])
+        }
+
+        await model.grade(photo)
+
+        XCTAssertEqual(model.recent, [sheet])
+    }
+
     func testALateListDoesNotReplaceANewerOne() async {
         api.gradeResults = [.failure(APIError.needsPicker(serial: nil))]
         await model.grade(photo)

@@ -13,11 +13,18 @@ final class ResultEditor: ObservableObject {
     @Published private var openNumber: Int?
 
     private let api: GraderAPI
+    private let gradedAt: Int
+    private var saves = 0
 
     init(result: GradeResult, api: GraderAPI) {
         self.result = result
         self.api = api
+        gradedAt = result.gradedAt
     }
+
+    /// The sheet was graded again from another photo, on another device for example. The marks no
+    /// longer belong on the photo taken here.
+    var isFromAnotherPhoto: Bool { result.gradedAt != gradedAt }
 
     /// The problem in the editor sheet.
     var problem: GradedProblem? { result.problems.first { $0.number == openNumber } }
@@ -53,9 +60,9 @@ final class ResultEditor: ObservableObject {
 
     /// Shows edits made to this sheet elsewhere in the app. An edit made here meanwhile is newer.
     func refresh() async {
-        let before = result
-        guard let stored = try? await api.result(worksheetId: before.worksheetId),
-            !saving, result == before
+        let savesBefore = saves
+        guard let stored = try? await api.result(worksheetId: result.worksheetId),
+            !saving, saves == savesBefore
         else { return }
         result = stored
     }
@@ -68,6 +75,7 @@ final class ResultEditor: ObservableObject {
         defer { saving = false }
         do {
             result = try await api.edit(worksheetId: result.worksheetId, edits: edits)
+            saves += 1
             return true
         } catch {
             message = "Couldn't save the change. \(error.localizedDescription)"

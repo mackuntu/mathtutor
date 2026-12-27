@@ -5,10 +5,17 @@ import SwiftUI
 struct ResultView: View {
     private enum Pane { case photo, answers }
 
-    let photo: UIImage?
-    @ObservedObject var editor: ResultEditor
+    private let takenPhoto: UIImage?
+    @ObservedObject private var editor: ResultEditor
 
     @State private var pane = Pane.photo
+
+    init(photo: UIImage?, editor: ResultEditor) {
+        takenPhoto = photo
+        self.editor = editor
+    }
+
+    private var photo: UIImage? { editor.isFromAnotherPhoto ? nil : takenPhoto }
 
     var body: some View {
         VStack(spacing: 0) {
