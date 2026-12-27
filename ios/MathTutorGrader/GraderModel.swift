@@ -30,14 +30,18 @@ final class GraderModel: ObservableObject {
     private let api: GraderAPI
     private let prepare: (UIImage) -> Data
     private var jpeg: Data?
+    /// The newest load of the picker's sheets; an older one that answers late is ignored.
+    private var latestLoad = 0
 
     init(api: GraderAPI, prepare: @escaping (UIImage) -> Data = ImagePrep.jpegForUpload) {
         self.api = api
         self.prepare = prepare
     }
 
-    /// New photo from the camera or library.
+    /// New photo from the camera or library. Ignored while another one is being graded: a slow
+    /// library photo can arrive then, and would get the other sheet's marks.
     func grade(_ image: UIImage) async {
+        guard phase != .grading else { return }
         photo = image
         editor = nil
         jpeg = prepare(image)
@@ -46,21 +50,31 @@ final class GraderModel: ObservableObject {
 
     /// Owner picked the worksheet after the serial couldn't be used.
     func pick(_ worksheet: RecentWorksheet) async {
+        guard phase != .grading else { return }
         await upload(worksheetId: worksheet.id)
     }
 
     func loadRecent() async {
+        stopLoadingRecent()
+        let load = latestLoad
         failure = nil
         loadingRecent = true
-        defer { loadingRecent = false }
         do {
-            recent = try await api.recentWorksheets(childId: nil)
+            let sheets = try await api.recentWorksheets(childId: nil)
+            guard load == latestLoad else { return }
+            recent = sheets
         } catch {
-            // Too late to matter once a sheet is picked.
-            guard case .picking = phase else { return }
+            guard load == latestLoad else { return }
             failure = Failure(
                 message: "Couldn't load the recent sheets. \(error.localizedDescription)")
         }
+        loadingRecent = false
+    }
+
+    /// Too late to matter once a sheet is picked or the session ends.
+    private func stopLoadingRecent() {
+        latestLoad += 1
+        loadingRecent = false
     }
 
     func failureSeen() { failure?.seen = true }
@@ -73,6 +87,7 @@ final class GraderModel: ObservableObject {
         photo = nil
         jpeg = nil
         failure = nil
+        stopLoadingRecent()
     }
 
     private func upload(worksheetId: String?) async {
@@ -80,6 +95,7 @@ final class GraderModel: ObservableObject {
         let before = phase
         phase = .grading
         failure = nil
+        stopLoadingRecent()
         do {
             let result = try await api.grade(jpeg: jpeg, worksheetId: worksheetId)
             editor = ResultEditor(result: result, api: api)
