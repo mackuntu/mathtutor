@@ -11,9 +11,11 @@ final class ResultEditorTests: XCTestCase {
     }
 
     /// A sheet with these marks; problem 1 comes first.
-    func sheet(_ marks: Mark..., answers: [Int: String] = [:]) -> GradeResult {
+    func sheet(
+        _ marks: Mark..., answers: [Int: String] = [:], gradedAt: Int = 1
+    ) -> GradeResult {
         GradeResult(
-            worksheetId: "w-1", serial: "WS-1a2b3c4d", childName: "Ada", gradedAt: 1,
+            worksheetId: "w-1", serial: "WS-1a2b3c4d", childName: "Ada", gradedAt: gradedAt,
             tally: Tally(
                 right: marks.filter { $0 == .right }.count,
                 wrong: marks.filter { $0 == .wrong }.count,
@@ -155,5 +157,61 @@ final class ResultEditorTests: XCTestCase {
         await editor.setMark(.right)
         XCTAssertEqual(editor.problem?.number, 2)
         XCTAssertNil(editor.message)
+    }
+
+    func testRefreshShowsWhatWasSavedElsewhere() async {
+        let editor = makeEditor(sheet(.check, .right))
+        api.storedResults = [.success(sheet(.wrong, .right)), .failure(APIError.offline)]
+
+        await editor.refresh()
+        XCTAssertEqual(editor.result, sheet(.wrong, .right))
+
+        // Nothing was asked for, so a failure is not worth a message.
+        await editor.refresh()
+        XCTAssertEqual(editor.result, sheet(.wrong, .right))
+        XCTAssertNil(editor.message)
+    }
+
+    func testRefreshNeverReplacesANewerEdit() async {
+        let edited = sheet(.right, .right)
+        let editor = makeEditor(sheet(.check, .right), savesTo: .success(edited))
+        editor.open(1)
+        api.storedResults = [.success(sheet(.check, .right))]
+        api.whileLoading = { await editor.setMark(.right) }
+
+        await editor.refresh()
+
+        XCTAssertEqual(editor.result, edited)
+    }
+
+    func testRefreshReadBetweenTwoEditsIsIgnored() async {
+        // The second edit takes back the first, so the marks are as before the refresh.
+        let right = sheet(.right, .right)
+        let wrong = sheet(.wrong, .right)
+        let editor = makeEditor(right, savesTo: .success(wrong), .success(right))
+        api.storedResults = [.success(wrong)]
+        api.whileLoading = {
+            editor.open(1)
+            await editor.setMark(.wrong)
+            editor.open(1)
+            await editor.setMark(.right)
+        }
+
+        await editor.refresh()
+
+        XCTAssertEqual(editor.result, right)
+    }
+
+    func testMarksFromAnotherPhotoAreNotForThePhotoTakenHere() async {
+        let editor = makeEditor(sheet(.wrong), savesTo: .success(sheet(.right)))
+        editor.open(1)
+        await editor.setMark(.right)
+        XCTAssertFalse(editor.isFromAnotherPhoto)
+
+        api.storedResults = [.success(sheet(.wrong, gradedAt: 2))]
+        await editor.refresh()
+
+        XCTAssertEqual(editor.result.tally.wrong, 1)
+        XCTAssertTrue(editor.isFromAnotherPhoto)
     }
 }

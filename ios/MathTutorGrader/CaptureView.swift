@@ -5,7 +5,9 @@ import SwiftUI
 struct CaptureView: View {
     let onImage: (UIImage) -> Void
     @State private var showCamera = false
+    /// Set while the chosen photo loads, which takes a while if it is only in iCloud.
     @State private var libraryItem: PhotosPickerItem?
+    @State private var loading: Task<Void, Never>?
 
     var body: some View {
         VStack(spacing: 20) {
@@ -19,6 +21,7 @@ struct CaptureView: View {
             Spacer()
             if UIImagePickerController.isSourceTypeAvailable(.camera) {
                 Button {
+                    libraryItem = nil
                     showCamera = true
                 } label: {
                     Label("Take photo", systemImage: "camera")
@@ -28,8 +31,11 @@ struct CaptureView: View {
                 .controlSize(.large)
             }
             PhotosPicker(selection: $libraryItem, matching: .images) {
-                Label("Choose from library", systemImage: "photo.on.rectangle")
-                    .frame(maxWidth: .infinity)
+                Label(
+                    libraryItem == nil ? "Choose from library" : "Loading photo…",
+                    systemImage: "photo.on.rectangle"
+                )
+                .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
             .controlSize(.large)
@@ -43,13 +49,13 @@ struct CaptureView: View {
             .ignoresSafeArea()
         }
         .onChange(of: libraryItem) { _, item in
+            // Another choice, or the camera, replaces a photo that is still loading.
+            loading?.cancel()
             guard let item else { return }
-            Task {
-                if let data = try? await item.loadTransferable(type: Data.self),
-                    let image = UIImage(data: data)
-                {
-                    onImage(image)
-                }
+            loading = Task {
+                let data = try? await item.loadTransferable(type: Data.self)
+                guard !Task.isCancelled else { return }
+                if let data, let image = UIImage(data: data) { onImage(image) }
                 libraryItem = nil
             }
         }

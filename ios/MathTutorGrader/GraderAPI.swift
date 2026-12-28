@@ -4,7 +4,11 @@ protocol GraderAPI {
     func ping() async throws
     func grade(jpeg: Data, worksheetId: String?) async throws -> GradeResult
     func edit(worksheetId: String, edits: GradeEdits) async throws -> GradeResult
-    func recentWorksheets() async throws -> [RecentWorksheet]
+    /// Newest first: all children's, or only one child's.
+    func recentWorksheets(childId: String?) async throws -> [RecentWorksheet]
+    /// The saved result of a photo-graded worksheet.
+    func result(worksheetId: String) async throws -> GradeResult
+    func children() async throws -> [ChildSummary]
 }
 
 struct ServerConfig: Equatable {
@@ -17,6 +21,8 @@ final class APIClient: GraderAPI {
     /// The server reads the photo with Claude (~15-30 s, up to two tries).
     static let gradeTimeout: TimeInterval = 180
     static let defaultTimeout: TimeInterval = 30
+    /// The most worksheets the server lists for one child.
+    static let childWorksheetLimit = 50
 
     private let configProvider: () -> ServerConfig?
     private let session: URLSession
@@ -47,8 +53,7 @@ final class APIClient: GraderAPI {
     }
 
     func edit(worksheetId: String, edits: GradeEdits) async throws -> GradeResult {
-        let path = "api/grade/\(worksheetId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? worksheetId)"
-        var request = try request(path, method: "PATCH")
+        var request = try request(Self.gradePath(worksheetId), method: "PATCH")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         func keyed(_ values: [Int: String]) -> [String: String] {
             Dictionary(uniqueKeysWithValues: values.map { (String($0.key), $0.value) })
@@ -60,12 +65,32 @@ final class APIClient: GraderAPI {
         return try await decode(GradeResult.self, from: send(request))
     }
 
-    func recentWorksheets() async throws -> [RecentWorksheet] {
+    func recentWorksheets(childId: String?) async throws -> [RecentWorksheet] {
         struct Response: Decodable { let worksheets: [RecentWorksheet] }
-        return try await decode(Response.self, from: send(request("api/worksheets/recent"))).worksheets
+        var request = try request("api/worksheets/recent")
+        if let childId {
+            request.url?.append(queryItems: [
+                URLQueryItem(name: "child_id", value: childId),
+                URLQueryItem(name: "limit", value: String(Self.childWorksheetLimit)),
+            ])
+        }
+        return try await decode(Response.self, from: send(request)).worksheets
+    }
+
+    func result(worksheetId: String) async throws -> GradeResult {
+        try await decode(GradeResult.self, from: send(request(Self.gradePath(worksheetId))))
+    }
+
+    func children() async throws -> [ChildSummary] {
+        struct Response: Decodable { let children: [ChildSummary] }
+        return try await decode(Response.self, from: send(request("api/children"))).children
     }
 
     // MARK: - Plumbing
+
+    private static func gradePath(_ worksheetId: String) -> String {
+        "api/grade/\(worksheetId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? worksheetId)"
+    }
 
     static func multipartBody(boundary: String, jpeg: Data, worksheetId: String?) -> Data {
         var body = Data()
