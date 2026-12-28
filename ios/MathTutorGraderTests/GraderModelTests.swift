@@ -312,16 +312,18 @@ final class MarkLayoutTests: XCTestCase {
     func testLabelsStayOffTheSignOfTheNextSumWhenAnswersAreAtTheRight() {
         // Only the longest sheets are shrunk to fit the page, so shorter ones have wider boxes.
         for (count, boxWidth) in [(50, 0.387), (20, 0.452), (10, 0.452)] {
-            let boxHalf = boxWidth / 2 * 71.6
+            let boxHalf = CGFloat(boxWidth / 2 * 71.6)
             let problems = (1...count).map { number in
-                let (center, width) = (Sheet.center(number), Sheet.answer(number).width)
-                let right = center.x + boxHalf - 1
+                let center = Sheet.center(number)
+                let width = CGFloat(Sheet.answer(number).width)
+                let rect = CGRect(
+                    x: center.x + boxHalf - 1 - width, y: center.y - 3.6, width: width, height: 7.2)
                 return GradedProblem(
                     number: number, kidAnswer: "0", correctAnswer: Sheet.answer(number).text,
                     mark: .wrong,
                     box: Box(
-                        x0: (right - width) / 390, y0: (center.y - 3.6) / 505, x1: right / 390,
-                        y1: (center.y + 3.6) / 505))
+                        x0: rect.minX / 390, y0: rect.minY / 505, x1: rect.maxX / 390,
+                        y1: rect.maxY / 505))
             }
             for zoom in [0.8, 1, 1.25, 1.5, 2, 3] {
                 let context = "\(count) problems at \(zoom)x"
