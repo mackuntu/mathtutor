@@ -91,12 +91,17 @@ BUILD_NUMBER=20270101.1200 ios/scripts/testflight.sh
 
 - The build number defaults to the UTC time as `YYYYMMDD.HHMM`, so it always goes up. Raise
   `MARKETING_VERSION` in the project for a new version.
-- The Mac user running it must have no Apple Distribution identity for the team in its
-  keychain search list: Xcode would sign with that local key instead of the cloud certificate
-  (and wait on its keychain if locked). The script checks this and stops.
-- The script stops if another `xcodebuild` is running (on a shared Mac this may be another app's
-  signing job). It never changes the keychain search list. If macOS asks for a keychain
-  password, cancel and find out why rather than typing it.
+- The export runs with `HOME` set to an empty folder inside the work folder, so Xcode sees an
+  empty keychain search list and cannot pick a local distribution identity (for example one in
+  another app's CI keychain) over the cloud certificate. The script checks that this HOME sees
+  no signing identity, that the export summary names a "Cloud Managed Apple Distribution"
+  certificate matching the app's signature, and that the real user's keychain search list is
+  the same before and after; it never changes that list.
+- The export has a 5-minute limit and stops if macOS shows a new password prompt; only the
+  processes the script started are killed. If macOS asks for a keychain password, cancel and
+  find out why rather than typing it.
+- The script stops if another `xcodebuild` is running (on a shared Mac this may be another
+  app's signing job).
 - It never prints the key, key ID or issuer ID, and it always deletes its work folder (key
   copy, archive, IPA, derived data).
 - After the upload, Apple processes the build (5 to 30 minutes). It then appears under
