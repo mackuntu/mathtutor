@@ -46,7 +46,7 @@ struct RootView: View {
 
     private var title: String {
         switch model.phase {
-        case .result: return model.result?.childName ?? "Result"
+        case .result: return model.editor?.result.childName ?? "Result"
         case .picking: return "Pick worksheet"
         default: return "Grader"
         }
@@ -60,10 +60,8 @@ struct RootView: View {
         case .grading:
             GradingProgressView(photo: model.photo)
         case .result:
-            if let result = model.result, let photo = model.photo {
-                ResultView(photo: photo, result: result) { number in
-                    Task { await model.flip(number) }
-                }
+            if let editor = model.editor {
+                ResultView(photo: model.photo, editor: editor)
             }
         case .picking(let serial):
             PickWorksheetView(

@@ -1,144 +1,108 @@
 import SwiftUI
 
-/// The photo with ✓/✗/? beside each answer, a tally, pinch-to-zoom and tap-to-flip.
+/// One graded sheet: the tally, then the marked photo or the list of answers.
+/// Tapping a mark or an answer opens the editor. Without a photo only the list is shown.
 struct ResultView: View {
-    let photo: UIImage
-    let result: GradeResult
-    let onFlip: (Int) -> Void
+    private enum Pane { case photo, answers }
 
-    @State private var scale: CGFloat = 1
-    @State private var lastScale: CGFloat = 1
-    @State private var offset: CGSize = .zero
-    @State private var lastOffset: CGSize = .zero
+    let photo: UIImage?
+    @ObservedObject var editor: ResultEditor
 
-    private var unplaced: [GradedProblem] { result.problems.filter { $0.box == nil } }
+    @State private var pane = Pane.photo
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(result.currentTally.summary)
+            header
+            if photo != nil {
+                Picker("Show", selection: $pane) {
+                    Text("Photo").tag(Pane.photo)
+                    Text("Answers").tag(Pane.answers)
+                }
+                .pickerStyle(.segmented)
+                .padding([.horizontal, .bottom])
+            }
+            if let photo, pane == .photo {
+                PhotoMarksView(photo: photo, problems: editor.result.problems) { editor.open($0) }
+            } else {
+                AnswersView(problems: editor.result.problems) { editor.open($0) }
+            }
+        }
+        .sheet(isPresented: $editor.isOpen) { ProblemEditorView(photo: photo, editor: editor) }
+    }
+
+    private var header: some View {
+        let tally = editor.result.tally
+        return VStack(spacing: 8) {
+            Text(tally.summary)
                 .font(.title2.monospacedDigit().bold())
-                .padding(.vertical, 8)
                 .accessibilityLabel(
-                    "\(result.currentTally.right) right, \(result.currentTally.wrong) wrong, "
-                        + "\(result.currentTally.check) to check")
-            Text("\(result.serial) · tap a mark to change it")
+                    "\(tally.right) right, \(tally.wrong) wrong, \(tally.check) to check")
+            Text("\(editor.result.serial) · tap an answer to correct it")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            GeometryReader { geometry in
-                let imageRect = MarkLayout.fittedRect(imageSize: photo.size, in: geometry.size)
-                ZStack(alignment: .topLeading) {
-                    Image(uiImage: photo)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                    ForEach(result.problems.filter { $0.box != nil }) { problem in
-                        MarkButton(problem: problem, imageRect: imageRect) { onFlip(problem.number) }
-                    }
-                }
-                .scaleEffect(scale)
-                .offset(offset)
-                .gesture(zoomAndPan)
-                .onTapGesture(count: 2) { resetZoom() }
-            }
-            .clipped()
-            if !unplaced.isEmpty {
-                UnplacedMarks(problems: unplaced, onFlip: onFlip)
+            if let first = editor.toCheck.first {
+                CheckBanner(count: editor.toCheck.count) { editor.open(first.number) }
             }
         }
+        .padding(.vertical, 8)
+        .padding(.horizontal)
+        // Leaves room for the photo; the answers and the editor follow the full text size.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
+}
 
-    private var zoomAndPan: some Gesture {
-        SimultaneousGesture(
-            MagnifyGesture()
-                .onChanged { value in scale = min(max(lastScale * value.magnification, 1), 6) }
-                .onEnded { _ in
-                    lastScale = scale
-                    if scale == 1 { resetZoom() }
-                },
-            DragGesture()
-                .onChanged { value in
-                    guard scale > 1 else { return }
-                    offset = CGSize(
-                        width: lastOffset.width + value.translation.width,
-                        height: lastOffset.height + value.translation.height)
-                }
-                .onEnded { _ in lastOffset = offset }
-        )
-    }
+/// Says why the sheet isn't counted yet, and leads to the first "?".
+private struct CheckBanner: View {
+    let count: Int
+    let action: () -> Void
 
-    private func resetZoom() {
-        withAnimation {
-            scale = 1
-            lastScale = 1
-            offset = .zero
-            lastOffset = .zero
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                MarkSymbol(mark: .check, size: 24)
+                Text("\(count) to check before this sheet counts")
+                    .font(.subheadline.weight(.semibold))
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(minHeight: 44)
+            .background(Mark.check.color.opacity(0.2), in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(count) to check before this sheet counts")
+        .accessibilityHint("Opens the first one")
     }
 }
 
 extension Mark {
     var color: Color {
         switch self {
-        case .right: return .green
-        case .wrong: return .red
+        // Darker than the system green and red, on which a small white symbol is hard to see.
+        case .right: return Color(red: 0.12, green: 0.55, blue: 0.27)
+        case .wrong: return Color(red: 0.8, green: 0.16, blue: 0.16)
         case .check: return .yellow
         }
     }
+
+    /// Readable on `color`.
+    var symbolColor: Color { self == .check ? .black : .white }
 }
 
-struct MarkButton: View {
-    let problem: GradedProblem
-    let imageRect: CGRect
-    let action: () -> Void
+/// ✓ / ✗ / ? in its colored circle.
+struct MarkSymbol: View {
+    let mark: Mark
+    let size: CGFloat
 
     var body: some View {
-        if let box = problem.box {
-            let size = MarkLayout.markSize(box, in: imageRect)
-            Button(action: action) {
-                Text(problem.mark.symbol)
-                    .font(.system(size: size * 0.7, weight: .heavy))
-                    .foregroundStyle(problem.mark == .check ? .black : .white)
-                    .frame(width: size, height: size)
-                    .background(problem.mark.color.opacity(0.9), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .position(MarkLayout.markCenter(box, in: imageRect, markSize: size))
-            .accessibilityLabel(
-                "Problem \(problem.number): \(problem.kidAnswer ?? "blank"), "
-                    + "expected \(problem.correctAnswer), marked \(problem.mark.rawValue)")
-        }
-    }
-}
-
-/// Problems the reader couldn't locate on the photo, still tappable.
-struct UnplacedMarks: View {
-    let problems: [GradedProblem]
-    let onFlip: (Int) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Not found on the photo")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack {
-                    ForEach(problems) { problem in
-                        Button {
-                            onFlip(problem.number)
-                        } label: {
-                            Text("#\(problem.number) \(problem.mark.symbol)")
-                                .font(.callout.bold())
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(problem.mark.color.opacity(0.85), in: Capsule())
-                                .foregroundStyle(problem.mark == .check ? .black : .white)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        }
-        .padding(.horizontal)
-        .padding(.vertical, 8)
+        Text(mark.symbol)
+            .font(.system(size: size * 0.7, weight: .heavy))
+            .foregroundStyle(mark.symbolColor)
+            .frame(width: size, height: size)
+            .background(mark.color.opacity(0.9), in: Circle())
     }
 }

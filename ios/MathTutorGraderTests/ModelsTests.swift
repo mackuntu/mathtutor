@@ -27,18 +27,35 @@ final class ModelsTests: XCTestCase {
         XCTAssertEqual(result.problems.map(\.mark), [.right, .wrong, .check])
     }
 
-    func testMarkCyclesRightWrongCheck() {
-        XCTAssertEqual(Mark.right.next, .wrong)
-        XCTAssertEqual(Mark.wrong.next, .check)
-        XCTAssertEqual(Mark.check.next, .right)
+    /// The JSON above is what a server without typed corrections sends.
+    func testCorrectionFieldsAreOptional() throws {
+        let old = try APIClient.decoder().decode(GradeResult.self, from: Data(Self.gradeJSON.utf8))
+        XCTAssertNil(old.problems[0].text)
+        XCTAssertNil(old.problems[0].readAnswer)
+        XCTAssertNil(old.problems[0].corrected)
+
+        let json = """
+            {"number": 7, "text": "12 + 5", "kid_answer": "17", "read_answer": "11",
+             "corrected": true, "correct_answer": "17", "mark": "right", "box": null}
+            """
+        let problem = try APIClient.decoder().decode(GradedProblem.self, from: Data(json.utf8))
+        XCTAssertEqual(problem.text, "12 + 5")
+        XCTAssertEqual(problem.readAnswer, "11")
+        XCTAssertEqual(problem.corrected, true)
     }
 
-    func testCurrentTallyFollowsLocalFlips() throws {
-        var result = try APIClient.decoder().decode(
-            GradeResult.self, from: Data(Self.gradeJSON.utf8))
-        result.problems[2].mark = .right
-        XCTAssertEqual(result.currentTally, Tally(right: 2, wrong: 1, check: 0))
-        XCTAssertEqual(result.currentTally.summary, "2 ✓ · 1 ✗ · 0 ?")
+    func testSpokenDescriptionSaysEverythingTheMarkShows() {
+        let wrong = GradedProblem(
+            number: 7, kidAnswer: "18", correctAnswer: "17", mark: .wrong, box: nil, text: "12 + 5")
+        XCTAssertEqual(
+            wrong.spoken, "Problem 7, 12 + 5. Wrote 18. Right answer 17. Marked wrong.")
+        let blank = GradedProblem(
+            number: 8, kidAnswer: nil, correctAnswer: "4", mark: .check, box: nil, text: "")
+        XCTAssertEqual(blank.spoken, "Problem 8. Wrote blank. Right answer 4. Marked to check.")
+    }
+
+    func testTallySummary() {
+        XCTAssertEqual(Tally(right: 2, wrong: 1, check: 0).summary, "2 ✓ · 1 ✗ · 0 ?")
     }
 
     func testDecodesRecentWorksheets() throws {

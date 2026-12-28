@@ -23,8 +23,17 @@ For TestFlight instead, use **Product → Archive** and upload from the Organize
 - Wait about 15 seconds. The result shows the photo with marks and a tally such as
   `46 ✓ · 2 ✗ · 2 ?`. `?` means blank, unclear, or the same value in a different form
   (for example `2/4` for `1/2`).
-- Tap a mark to cycle ✓ → ✗ → ? (saved right away). Pinch to zoom, drag to pan,
-  double-tap to reset.
+- **Photo** shows the right answer under each ✗. Pinch to zoom, drag to pan, double-tap to
+  reset. **Answers** lists every problem with what the child wrote and the right answer,
+  grouped Wrong, To check, Right.
+- Tap a mark or an answer to correct it. The editor shows the handwriting up close. If the
+  reader misread it, type what the child wrote and tap **Mark this answer**: the site marks it
+  with the same rules. Or set the mark yourself with **✓ Right**, **✗ Wrong** or **? Unsure**
+  (for a blank, tap ✗). Each change is saved right away; if saving fails, nothing changes and
+  the editor says why.
+- "3 to check before this sheet counts" opens the first `?`. After you resolve one, the editor
+  moves to the next. An answer you typed can stay `?` when it has the right value in a
+  different form; then choose ✓ or ✗.
 - If the serial can't be read or matched, pick the worksheet from the recent list.
 - The result appears in the worksheet's history on the site. A sheet with any `?` shows
   as "Needs review" and isn't scored until every mark is ✓ or ✗.

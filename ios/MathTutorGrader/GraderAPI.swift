@@ -3,7 +3,7 @@ import Foundation
 protocol GraderAPI {
     func ping() async throws
     func grade(jpeg: Data, worksheetId: String?) async throws -> GradeResult
-    func setMarks(worksheetId: String, marks: [Int: Mark]) async throws -> GradeResult
+    func edit(worksheetId: String, edits: GradeEdits) async throws -> GradeResult
     func recentWorksheets() async throws -> [RecentWorksheet]
 }
 
@@ -46,11 +46,16 @@ final class APIClient: GraderAPI {
         return try await decode(GradeResult.self, from: send(request))
     }
 
-    func setMarks(worksheetId: String, marks: [Int: Mark]) async throws -> GradeResult {
+    func edit(worksheetId: String, edits: GradeEdits) async throws -> GradeResult {
         let path = "api/grade/\(worksheetId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? worksheetId)"
         var request = try request(path, method: "PATCH")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body = ["marks": Dictionary(uniqueKeysWithValues: marks.map { (String($0.key), $0.value.rawValue) })]
+        func keyed(_ values: [Int: String]) -> [String: String] {
+            Dictionary(uniqueKeysWithValues: values.map { (String($0.key), $0.value) })
+        }
+        let body = [
+            "marks": keyed(edits.marks.mapValues(\.rawValue)), "answers": keyed(edits.answers),
+        ].filter { !$0.value.isEmpty }
         request.httpBody = try JSONEncoder().encode(body)
         return try await decode(GradeResult.self, from: send(request))
     }
