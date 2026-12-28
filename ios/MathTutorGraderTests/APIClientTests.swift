@@ -80,6 +80,20 @@ final class APIClientTests: XCTestCase {
         XCTAssertTrue(body.contains("Content-Type: image/jpeg"))
     }
 
+    func testGradeJoinsABaseURLThatHasATrailingSlash() async throws {
+        config = ServerConfig(baseURL: URL(string: "https://example.test/")!, token: "mt_secret")
+        respond(200, ModelsTests.gradeJSON)
+
+        _ = try await client.grade(jpeg: Data([0xFF, 0xD8, 0x01]), worksheetId: nil)
+
+        XCTAssertEqual(
+            StubProtocol.requests.first?.url?.absoluteString, "https://example.test/api/grade")
+        XCTAssertEqual(
+            APIClient.endpoint(URL(string: "https://example.test/")!, path: "api/grade")
+                .absoluteString,
+            "https://example.test/api/grade")
+    }
+
     func testGradeWithoutWorksheetIdOmitsField() {
         let body = APIClient.multipartBody(boundary: "B", jpeg: Data([1]), worksheetId: nil)
         XCTAssertFalse(String(decoding: body, as: UTF8.self).contains("worksheet_id"))
@@ -171,6 +185,17 @@ final class APIClientTests: XCTestCase {
         config = nil
         await assertThrows(.notConfigured) { try await self.client.ping() }
         XCTAssertTrue(StubProtocol.requests.isEmpty)
+    }
+
+    func testUnauthorizedIsNotReportedAsMissingSettings() {
+        XCTAssertEqual(
+            APIError.unauthorized.localizedDescription,
+            "The device token was rejected. Paste a new one in Settings.")
+        XCTAssertEqual(
+            APIError.notConfigured.localizedDescription,
+            "Add the server URL and device token in Settings.")
+        XCTAssertNotEqual(
+            APIError.unauthorized.localizedDescription, APIError.notConfigured.localizedDescription)
     }
 
     func test401IsUnauthorized() async {

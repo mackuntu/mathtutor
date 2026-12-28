@@ -27,9 +27,13 @@ struct TokenStore {
 
     @discardableResult
     func save(_ token: String) -> Bool {
-        delete()
+        let data = Data(token.utf8)
+        let updated = SecItemUpdate(
+            query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if updated == errSecSuccess { return true }
+        if updated != errSecItemNotFound { delete() }
         var query = self.query
-        query[kSecValueData as String] = Data(token.utf8)
+        query[kSecValueData as String] = data
         query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
     }
@@ -57,35 +61,76 @@ final class AppSettings: ObservableObject {
         hasToken = !(tokens.load() ?? "").isEmpty
     }
 
-    /// A trimmed http(s) URL with a host, or nil.
+    /// A trimmed http(s) URL with a host, or nil. Trailing slashes are ignored.
     static func validURL(_ text: String) -> URL? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
-            scheme == "https" || scheme == "http", url.host != nil
+        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        while trimmed.hasSuffix("/") { trimmed.removeLast() }
+        guard !trimmed.isEmpty,
+            let components = URLComponents(string: trimmed),
+            let scheme = components.scheme?.lowercased(),
+            scheme == "https" || scheme == "http",
+            let host = components.host, !host.isEmpty,
+            let url = components.url
         else { return nil }
         return url
     }
 
+    /// Store `url` without a trailing slash so `/api/...` paths join cleanly.
+    static func storedForm(_ url: URL) -> String {
+        var stored = url.absoluteString
+        while stored.hasSuffix("/") { stored.removeLast() }
+        return stored
+    }
+
     func setServerURL(_ text: String) -> Bool {
         guard let url = Self.validURL(text) else { return false }
-        serverURL = url.absoluteString
+        serverURL = Self.storedForm(url)
         defaults.set(serverURL, forKey: Self.serverKey)
         return true
     }
 
-    func setToken(_ token: String) {
+    /// Saves a non-empty token. Empty input removes the stored token.
+    /// `hasToken` follows the Keychain, so a failed write is not reported as saved.
+    @discardableResult
+    func setToken(_ token: String) -> Bool {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             tokens.delete()
-        } else {
-            tokens.save(trimmed)
+            hasToken = false
+            return true
         }
-        hasToken = !trimmed.isEmpty
+        guard tokens.save(trimmed), tokens.load() == trimmed else {
+            hasToken = !(tokens.load() ?? "").isEmpty
+            return false
+        }
+        hasToken = true
+        return true
+    }
+
+    /// Persist the Settings form. An empty token field keeps the token already saved.
+    @discardableResult
+    func apply(server: String, token: String) -> Bool {
+        guard setServerURL(server) else { return false }
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return true }
+        return setToken(trimmed)
     }
 
     var config: ServerConfig? {
         guard let url = Self.validURL(serverURL), let token = tokens.load(), !token.isEmpty
         else { return nil }
         return ServerConfig(baseURL: url, token: token)
+    }
+}
+
+/// Owns settings and the API client for the app lifetime, so grading always
+/// reads the same store that Settings writes.
+final class GraderSession: ObservableObject {
+    let settings: AppSettings
+    let api: APIClient
+
+    init(settings: AppSettings = AppSettings()) {
+        self.settings = settings
+        self.api = APIClient(config: { [settings] in settings.config })
     }
 }

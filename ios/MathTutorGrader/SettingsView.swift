@@ -26,6 +26,7 @@ struct SettingsView: View {
                     if settings.hasToken {
                         Button("Remove token", role: .destructive) {
                             settings.setToken("")
+                            token = ""
                             status = "Token removed."
                         }
                     }
@@ -42,21 +43,46 @@ struct SettingsView: View {
             }
             .navigationTitle("Settings")
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        if persist() { dismiss() }
+                    }
+                }
             }
-            .onAppear { server = settings.serverURL }
+            .onAppear { if server.isEmpty { server = settings.serverURL } }
+            .onDisappear { persist(allowInvalidURL: true) }
         }
     }
 
-    private func save() {
-        guard settings.setServerURL(server) else {
-            status = "Enter a valid https:// URL."
-            return
-        }
-        if !token.isEmpty {
-            settings.setToken(token)
+    /// Writes the URL and any pasted token. Done, swipe-to-dismiss, and Save all use this.
+    @discardableResult
+    private func persist(allowInvalidURL: Bool = false) -> Bool {
+        let urlText = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        let urlToSave = urlText.isEmpty ? settings.serverURL : urlText
+        if settings.apply(server: urlToSave, token: token) {
             token = ""
+            return true
         }
+        if AppSettings.validURL(urlToSave) == nil {
+            if allowInvalidURL {
+                let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty { return true }
+                guard settings.setToken(trimmed) else {
+                    status = "Couldn't save the device token on this iPhone."
+                    return false
+                }
+                token = ""
+                return true
+            }
+            status = "Enter a valid https:// URL."
+            return false
+        }
+        status = "Couldn't save the device token on this iPhone."
+        return false
+    }
+
+    private func save() {
+        guard persist() else { return }
         testing = true
         status = nil
         Task { @MainActor in
