@@ -4,6 +4,10 @@
 # Local port of the OmniCoach TestFlight pipeline, trimmed for a plain SwiftUI app.
 # Runs only on a developer Mac, never in GitHub Actions: this repository is public.
 #
+# The archive is built unsigned; the app-store-connect export does all the signing with
+# Apple's cloud-managed distribution certificate, so no signing key is needed in any local
+# keychain. That needs a Team API key with the Admin role (App Manager is refused).
+#
 # Credentials (an App Store Connect API key) come from the environment:
 #   ASC_KEY_ID      key ID; optional if ~/.appstoreconnect/private_keys holds exactly one AuthKey_<ID>.p8
 #   ASC_ISSUER_ID   issuer ID; or put it on one line in ~/.appstoreconnect/issuer_id
@@ -16,6 +20,7 @@
 # (key copy, archive, IPA, derived data).
 set -euo pipefail
 umask 077
+exec 3>&2
 
 TEAM_ID=MN3X4YXNG7
 BUNDLE_ID=com.mackuntu.mathtutor.grader
@@ -54,6 +59,11 @@ BUILD_NUMBER="${BUILD_NUMBER:-$(date -u +%Y%m%d.%H%M)}"
 if pgrep -qx xcodebuild; then
   die "another xcodebuild is running; wait for it (it may be another app's signing job) and retry."
 fi
+# Xcode prefers a distribution identity it can see in the keychain search list over cloud
+# signing, and then blocks on that keychain if it is locked. Refuse up front instead.
+if security find-identity -v -p codesigning | grep -E '"(Apple|iPhone|iOS) Distribution: .*\('"$TEAM_ID"'\)"' >/dev/null; then
+  die "a local distribution identity for team $TEAM_ID is in the keychain search list; Xcode would sign with it instead of Apple's cloud-managed certificate. Run this from a macOS user whose keychains hold no distribution identity for the team."
+fi
 VERSION="$(xcodebuild -project "$IOS_DIR/$SCHEME.xcodeproj" -scheme "$SCHEME" -configuration Release \
   -showBuildSettings 2>/dev/null | awk -F' = ' '/ MARKETING_VERSION = /{print $2; exit}')"
 [ -n "$VERSION" ] || die "could not read MARKETING_VERSION from the project."
@@ -72,13 +82,29 @@ AUTH=(-allowProvisioningUpdates
       -authenticationKeyID "$ASC_KEY_ID"
       -authenticationKeyIssuerID "$ASC_ISSUER_ID")
 
-# --- Archive -----------------------------------------------------------------
-step "Archive $BUNDLE_ID $VERSION ($BUILD_NUMBER)"
+# Run a command, but stop it if macOS shows a password prompt (for example for a key in
+# another app's keychain): this script must never need one.
+# Only a SecurityAgent started after the command counts: an idle one may linger from earlier.
+run_no_prompt() {
+  local before; before="$(pgrep -x SecurityAgent | sort || true)"
+  "$@" & local pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$(pgrep -x SecurityAgent | sort || true)" != "$before" ] && pgrep -qx SecurityAgent; then
+      pkill -P "$pid" 2>/dev/null || true; kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
+      die "macOS asked for a keychain password; stopped. Signing must happen in the cloud, not with a local key." 2>&3
+    fi
+    sleep 1
+  done
+  wait "$pid"
+}
+
+# --- Archive (unsigned) ------------------------------------------------------
+step "Archive $BUNDLE_ID $VERSION ($BUILD_NUMBER), unsigned"
 xcodebuild -project "$IOS_DIR/$SCHEME.xcodeproj" -scheme "$SCHEME" \
   -configuration Release -destination 'generic/platform=iOS' \
   -archivePath "$WORK/$SCHEME.xcarchive" -derivedDataPath "$WORK/DerivedData" \
   -resultBundlePath "$WORK/archive.xcresult" \
-  "${AUTH[@]}" DEVELOPMENT_TEAM="$TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+  DEVELOPMENT_TEAM="$TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" CODE_SIGNING_ALLOWED=NO \
   archive > "$WORK/archive.log" 2>&1 || { redact < "$WORK/archive.log" | tail -40 >&2; die "archive failed."; }
 
 INFO="$WORK/$SCHEME.xcarchive/Products/Applications/$SCHEME.app/Info.plist"
@@ -86,8 +112,8 @@ INFO="$WORK/$SCHEME.xcarchive/Products/Applications/$SCHEME.app/Info.plist"
 [ "$(plutil -extract CFBundleVersion raw "$INFO")" = "$BUILD_NUMBER" ] || die "archived build number is not $BUILD_NUMBER."
 
 # --- Export ------------------------------------------------------------------
-step "Export signed IPA (app-store-connect)"
-xcodebuild -exportArchive -archivePath "$WORK/$SCHEME.xcarchive" \
+step "Export IPA signed by Apple cloud-managed distribution (app-store-connect)"
+run_no_prompt xcodebuild -exportArchive -archivePath "$WORK/$SCHEME.xcarchive" \
   -exportOptionsPlist "$IOS_DIR/ExportOptions.plist" -exportPath "$WORK/export" \
   "${AUTH[@]}" > "$WORK/export.log" 2>&1 || { redact < "$WORK/export.log" | tail -40 >&2; die "export failed."; }
 
@@ -97,8 +123,8 @@ shopt -u nullglob
 [ "${#ipas[@]}" -eq 1 ] || die "expected exactly one exported IPA, found ${#ipas[@]}."
 IPA="${ipas[0]}"
 
-# --- Check the signer --------------------------------------------------------
-step "Check signer"
+# --- Check the exported app --------------------------------------------------
+step "Check signer, entitlements and contents"
 mkdir "$WORK/ipa"
 ditto -x -k "$IPA" "$WORK/ipa"
 APP="$WORK/ipa/Payload/$SCHEME.app"
@@ -118,7 +144,19 @@ plutil -extract ProvisionedDevices raw "$WORK/profile.plist" >/dev/null 2>&1 \
   && die "embedded profile lists devices: not an App Store profile."
 [ "$(plutil -extract Entitlements.get-task-allow raw "$WORK/profile.plist" 2>/dev/null || echo false)" = false ] \
   || die "embedded profile allows debugging: not an App Store profile."
+# An unsigned archive carries no entitlements, so check what the export signed in.
+codesign -d --entitlements - --xml "$APP" > "$WORK/entitlements.plist" 2>/dev/null \
+  || die "could not read the app's signed entitlements."
+ent() { plutil -extract "$1" raw "$WORK/entitlements.plist" 2>/dev/null || echo "<missing>"; }
+[ "$(ent application-identifier)" = "$TEAM_ID.$BUNDLE_ID" ] || die "entitlement application-identifier is '$(ent application-identifier)'."
+[ "$(ent com.apple.developer.team-identifier)" = "$TEAM_ID" ] || die "entitlement team-identifier is '$(ent com.apple.developer.team-identifier)'."
+[ "$(ent get-task-allow)" = false ] || die "entitlement get-task-allow is '$(ent get-task-allow)', expected false."
+[ "$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")" = "$BUNDLE_ID" ] || die "exported bundle ID is not $BUNDLE_ID."
+[ "$(plutil -extract CFBundleVersion raw "$APP/Info.plist")" = "$BUILD_NUMBER" ] || die "exported build number is not $BUILD_NUMBER."
+plutil -lint -s "$APP/PrivacyInfo.xcprivacy" || die "PrivacyInfo.xcprivacy is missing or invalid in the app."
+[ -f "$APP/Assets.car" ] && [ -f "$APP/AppIcon60x60@2x.png" ] || die "app icon is missing from the app."
 echo "signed by: $AUTHORITY (team $SIGNED_TEAM), profile: $(plutil -extract Name raw "$WORK/profile.plist")"
+echo "entitlements: $(plutil -convert json -o - "$WORK/entitlements.plist")"
 
 if [ "${SKIP_UPLOAD:-}" = 1 ]; then
   step "SKIP_UPLOAD=1: signed IPA checked, not uploaded"

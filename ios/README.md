@@ -64,12 +64,16 @@ server over HTTPS (for example with a tunnel): App Transport Security blocks pla
 
 ## Release to TestFlight
 
-`scripts/testflight.sh` archives the app (Release, team `MN3X4YXNG7`), exports an App Store
-IPA, checks that it is signed with a distribution certificate for that team, and uploads it
-with `xcrun altool`. It runs on a Mac only, never in GitHub Actions: this repository is public,
+`scripts/testflight.sh` archives the app unsigned (Release, team `MN3X4YXNG7`), exports an
+App Store IPA that Apple signs with the team's cloud-managed distribution certificate, checks
+the signer, entitlements (`application-identifier`, team identifier, `get-task-allow` false),
+bundle ID, privacy manifest and icon, and uploads it with `xcrun altool`. No signing key is
+needed in a local keychain. It runs on a Mac only, never in GitHub Actions: this repository is public,
 so a workflow with signing access could be triggered by a fork.
 
-It needs an App Store Connect API key (role App Manager or Admin) for the team:
+It needs an App Store Connect Team API key with the **Admin** role: App Manager keys are
+refused cloud-managed distribution signing. If more than one key is in
+`~/.appstoreconnect/private_keys`, set `ASC_KEY_ID`.
 
 - `ASC_KEY_ID`: the key ID. Optional when `~/.appstoreconnect/private_keys` holds exactly one
   `AuthKey_<ID>.p8`.
@@ -87,6 +91,9 @@ BUILD_NUMBER=20270101.1200 ios/scripts/testflight.sh
 
 - The build number defaults to the UTC time as `YYYYMMDD.HHMM`, so it always goes up. Raise
   `MARKETING_VERSION` in the project for a new version.
+- The Mac user running it must have no Apple Distribution identity for the team in its
+  keychain search list: Xcode would sign with that local key instead of the cloud certificate
+  (and wait on its keychain if locked). The script checks this and stops.
 - The script stops if another `xcodebuild` is running (on a shared Mac this may be another app's
   signing job). It never changes the keychain search list. If macOS asks for a keychain
   password, cancel and find out why rather than typing it.
