@@ -7,14 +7,15 @@ and `docs/superpowers/specs/2026-12-26-scores-and-corrections-design.md`.
 
 ## Install on your iPhone
 
-1. On the site, open **Settings → Devices** and create a token named "iPhone". Copy it.
-2. Open `ios/MathTutorGrader.xcodeproj` in Xcode (16 or later).
-3. Select the **MathTutorGrader** target → **Signing & Capabilities** → choose your team.
+1. Open `ios/MathTutorGrader.xcodeproj` in Xcode (16 or later).
+2. Select the **MathTutorGrader** target → **Signing & Capabilities** → choose your team.
    If the bundle id `com.mackuntu.mathtutor.grader` is taken, change it to one of yours.
-4. Plug in the iPhone (Developer Mode on), pick it as the run destination, press Run.
-5. In the app, Settings opens on first launch: paste the token, keep the server
-   `https://mathtutor.mackuntu.com`, tap **Save and test connection** or **Done**.
-   Both save the URL and token; **Done** also closes Settings.
+3. Plug in the iPhone (Developer Mode on), pick it as the run destination, press Run.
+4. On the computer, open **Settings → Devices** and tap **Pair iPhone**.
+5. In Grader, tap **Scan QR code** and point the camera at the QR. If Devices is open
+   on the iPhone itself, tap **Open in Grader app** instead.
+6. Manual setup (server URL + token) stays under Settings for a Raspberry Pi or as a fallback.
+    In Manual setup, **Save and test connection** and **Done** both save the URL and token.
 
 For TestFlight instead, see [Release to TestFlight](#release-to-testflight).
 

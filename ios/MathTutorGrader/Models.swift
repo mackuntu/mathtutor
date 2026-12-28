@@ -156,11 +156,11 @@ enum APIError: Error, Equatable, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notConfigured:
-            return "Add the server URL and device token in Settings."
+            return "Connect this iPhone to MathTutor."
         case .offline:
             return "Can't reach the server. Check the connection and try again."
         case .unauthorized:
-            return "The device token was rejected. Paste a new one in Settings."
+            return "This iPhone was disconnected from MathTutor."
         case .needsPicker(let serial):
             if let serial { return "No worksheet matches \(serial). Pick it from the list." }
             return "Couldn't read the serial. Pick the worksheet from the list."

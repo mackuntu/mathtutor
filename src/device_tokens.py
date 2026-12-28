@@ -27,11 +27,18 @@ def hash_token(raw: str) -> str:
 
 def issue_token(name: str) -> str:
     """Create a device token; return the raw value (only its hash is stored)."""
-    raw = TOKEN_PREFIX + secrets.token_urlsafe(32)
-    get_repository().create_device_token(
-        Model.generate_id(), name, hash_token(raw), Model.utc_now()
-    )
+    raw, _token_id = issue_token_with_id(name)
     return raw
+
+
+def issue_token_with_id(name: str) -> tuple[str, str]:
+    """Create a device token; return ``(raw_token, token_id)``."""
+    raw = TOKEN_PREFIX + secrets.token_urlsafe(32)
+    token_id = Model.generate_id()
+    get_repository().create_device_token(
+        token_id, name, hash_token(raw), Model.utc_now()
+    )
+    return raw, token_id
 
 
 def _unauthorized():

@@ -4,12 +4,15 @@ import SwiftUI
 struct ScoresView: View {
     let api: GraderAPI
     @Binding var showSettings: Bool
+    var openManual: () -> Void
     @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var pairing: PairingSession
     @StateObject private var children: Loader<[ChildSummary]>
 
-    init(api: GraderAPI, showSettings: Binding<Bool>) {
+    init(api: GraderAPI, showSettings: Binding<Bool>, openManual: @escaping () -> Void) {
         self.api = api
         _showSettings = showSettings
+        self.openManual = openManual
         _children = StateObject(wrappedValue: Loader { try await api.children() })
     }
 
@@ -17,12 +20,22 @@ struct ScoresView: View {
         NavigationStack {
             ZStack {
                 if settings.hasToken {
-                    Loading(loader: children) { scores($0) }
+                    if children.value == nil,
+                        children.error == APIError.unauthorized.localizedDescription
+                    {
+                        Notice(
+                            title: "Disconnected", systemImage: "qrcode",
+                            text: APIError.unauthorized.localizedDescription,
+                            button: "Scan QR code"
+                        ) { pairing.startScan() }
+                    } else {
+                        Loading(loader: children) { scores($0) }
+                    }
                 } else {
                     Notice(
-                        title: "Not connected", systemImage: "key",
-                        text: APIError.notConfigured.localizedDescription, button: "Open Settings"
-                    ) { showSettings = true }
+                        title: "Not connected", systemImage: "qrcode",
+                        text: APIError.notConfigured.localizedDescription, button: "Scan QR code"
+                    ) { pairing.startScan() }
                 }
             }
             // On appearing, and again when Settings closes with another token or server.

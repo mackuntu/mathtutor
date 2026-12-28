@@ -1,11 +1,21 @@
-"""Owner settings: manage device tokens."""
+"""Owner settings: manage device tokens and iPhone pairing."""
 
 from datetime import datetime, timezone
 
-from flask import Blueprint, abort, g, redirect, render_template, request, url_for
+from flask import (
+    Blueprint,
+    abort,
+    g,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    url_for,
+)
 
 from ..database import get_repository
 from ..database.models import Model
+from ..device_pairing import cancel_pairing, pairing_status, start_pairing
 from ..device_tokens import issue_token
 from .common import login_required
 
@@ -61,6 +71,29 @@ def create_device():
         )
     # Rendered directly (not flashed) so the raw token never enters the cookie.
     return _render(new_token=issue_token(name), new_token_name=name)
+
+
+@bp.route("/devices/pair", methods=["POST"])
+@login_required
+def pair_device():
+    """Create a 5-minute pairing code and show its QR on the Devices page."""
+    pairing = start_pairing()
+    return _render(pairing=pairing)
+
+
+@bp.route("/devices/pair/<pairing_id>/status")
+@login_required
+def pair_status(pairing_id: str):
+    """Polled every 2 s while a QR is on screen."""
+    return jsonify(pairing_status(pairing_id))
+
+
+@bp.route("/devices/pair/<pairing_id>/cancel", methods=["POST"])
+@login_required
+def pair_cancel(pairing_id: str):
+    """Stop pairing and delete the unused code."""
+    cancel_pairing(pairing_id)
+    return redirect(url_for("settings.devices"))
 
 
 @bp.route("/devices/<token_id>/revoke", methods=["POST"])
