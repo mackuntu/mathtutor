@@ -17,7 +17,7 @@
 #   ASC_KEY_PATH    path to the .p8; default ~/.appstoreconnect/private_keys/AuthKey_<ASC_KEY_ID>.p8
 # Options:
 #   BUILD_NUMBER    CFBundleVersion; default the UTC time as YYYYMMDD.HHMM, which always goes up
-#   SKIP_UPLOAD=1   stop after the signed IPA passes its checks
+#   SKIP_UPLOAD=1   check and validate the signed IPA with App Store Connect, but do not upload
 #
 # The script never prints the key, key ID or issuer ID, and always deletes its work folder
 # (key copy, archive, IPA, derived data).
@@ -70,12 +70,64 @@ VERSION="$(xcodebuild -project "$IOS_DIR/$SCHEME.xcodeproj" -scheme "$SCHEME" -c
 REAL_KEYCHAINS="$(security list-keychains -d user)"
 keychains_unchanged() { [ "$(security list-keychains -d user)" = "$REAL_KEYCHAINS" ]; }
 WORK="$(mktemp -d "${TMPDIR:-/tmp}"/mathtutor-testflight.XXXXXX)"
+WORK="$(cd "$WORK" && pwd -P)"   # real path: /var is a symlink to /private/var
+
+# xcodebuild and altool start `log stream` helpers that detach and outlive them. While the
+# script runs, a watcher records each such helper that is ours: its parent chain reaches
+# this script, or its parent is a service started for us (Xcode starts its helper from an
+# XPC service, whose launchd record carries our environment, including TMPDIR=$WORK/tmp).
+# Cleanup stops exactly those, never another job's.
+watch_own_log_streams() {
+  set +e +o pipefail   # a failed lookup must not end the watcher
+  local pid parent ours
+  while :; do
+    ours="$(ps -A -o pid=,ppid= | awk -v root="$$" '
+      { parent[$1] = $2 }
+      END { for (p in parent) { a = p
+              while (a > 1 && (a in parent)) { a = parent[a]; if (a == root) { print p; break } } } }')"
+    for pid in $(pgrep -f '^/usr/bin/log stream'); do
+      grep -qx "$pid" "$WORK/own-log-pids" 2>/dev/null && continue
+      parent="$(ps -o ppid= -p "$pid" | tr -d ' ')"
+      if grep -qx "$pid" <<< "$ours" \
+         || { [ -n "$parent" ] && [ "$parent" -gt 1 ] && launchctl print "pid/$parent" 2>/dev/null | grep -qF "$WORK/"; }; then
+        echo "$pid" >> "$WORK/own-log-pids"
+      fi
+    done
+    sleep 1
+  done
+}
+stop_own_log_streams() {
+  local pid
+  [ -f "$WORK/own-log-pids" ] || return 0
+  sort -u "$WORK/own-log-pids" | while read -r pid; do
+    case "$(ps -o command= -p "$pid" 2>/dev/null)" in
+      "/usr/bin/log stream"*) if kill "$pid" 2>/dev/null; then echo "stopped log stream helper $pid"; fi ;;
+    esac
+  done
+}
+# Xcode writes its .xcdistributionlogs to the per-user temp folder whatever TMPDIR says;
+# remove the one this run's export names in its log.
+remove_own_distribution_logs() {
+  local path
+  [ -f "$WORK/export.log" ] || return 0
+  path="$(sed -n 's/.*Created bundle at path "\(.*\.xcdistributionlogs\)".*/\1/p' "$WORK/export.log" | head -1)"
+  case "$path" in */"$SCHEME"_*.xcdistributionlogs) rm -rf "$path" ;; esac
+}
 cleanup() {
+  set +e   # finish every step, whatever fails
+  cd /
+  [ -n "${WATCHER:-}" ] && kill "$WATCHER" 2>/dev/null
+  stop_own_log_streams
+  remove_own_distribution_logs
   rm -rf "$WORK"
   keychains_unchanged || echo "error: THE USER KEYCHAIN SEARCH LIST CHANGED during this run; it was: $REAL_KEYCHAINS" >&2
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
+watch_own_log_streams & WATCHER=$!
+mkdir "$WORK/tmp"
+export TMPDIR="$WORK/tmp"
+cd "$WORK"
 
 mkdir "$WORK/private_keys"
 cp "$ASC_KEY_PATH" "$WORK/private_keys/AuthKey_$ASC_KEY_ID.p8"
@@ -184,13 +236,19 @@ plutil -lint -s "$APP/PrivacyInfo.xcprivacy" || die "PrivacyInfo.xcprivacy is mi
 [ -f "$APP/Assets.car" ] && [ -f "$APP/AppIcon60x60@2x.png" ] || die "app icon is missing from the app."
 echo "signed by: $AUTHORITY, $CERT_TYPE, SHA-1 $LEAF_SHA1 (team $SIGNED_TEAM), profile: $(plutil -extract Name raw "$WORK/profile.plist")"
 
+altool() {
+  API_PRIVATE_KEYS_DIR="$WORK/private_keys" xcrun altool "$@" -f "$IPA" -t ios \
+    --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" 2>&1 | redact
+}
+
 if [ "${SKIP_UPLOAD:-}" = 1 ]; then
-  step "SKIP_UPLOAD=1: signed IPA checked, not uploaded"
+  step "SKIP_UPLOAD=1: validate with App Store Connect, do not upload"
+  altool --validate-app || die "validation failed."
+  step "Validated $BUNDLE_ID $VERSION ($BUILD_NUMBER); not uploaded."
   exit 0
 fi
 
 # --- Upload ------------------------------------------------------------------
 step "Upload to App Store Connect"
-API_PRIVATE_KEYS_DIR="$WORK/private_keys" xcrun altool --upload-app -f "$IPA" -t ios \
-  --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" 2>&1 | redact || die "upload failed."
+altool --upload-app || die "upload failed."
 step "Uploaded $BUNDLE_ID $VERSION ($BUILD_NUMBER). Processing takes 5 to 30 minutes; then it appears in TestFlight."
