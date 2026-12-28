@@ -37,6 +37,64 @@ final class ImagePrepTests: XCTestCase {
     }
 }
 
+final class AnswerCropTests: XCTestCase {
+    func testRectAddsRoomAroundTheAnswerButStaysOnThePhoto() {
+        let size = CGSize(width: 1000, height: 2000)
+        let middle = AnswerCrop.rect(Box(x0: 0.4, y0: 0.5, x1: 0.5, y1: 0.52), photoSize: size)
+        XCTAssertEqual(middle.minX, 350, accuracy: 0.001)
+        XCTAssertEqual(middle.minY, 950, accuracy: 0.001)
+        XCTAssertEqual(middle.width, 200, accuracy: 0.001)
+        XCTAssertEqual(middle.height, 140, accuracy: 0.001)
+
+        let corner = AnswerCrop.rect(Box(x0: 0.95, y0: 0.99, x1: 1, y1: 1), photoSize: size)
+        XCTAssertEqual(corner.maxX, 1000, accuracy: 0.001)
+        XCTAssertEqual(corner.maxY, 2000, accuracy: 0.001)
+    }
+
+    func testCropFollowsThePhotoOrientation() throws {
+        // Stored landscape with the answer at the bottom left; shown rotated right, it is top left.
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let bitmap = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 300), format: format)
+            .image { context in
+                UIColor.white.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 400, height: 300))
+                UIColor.black.setFill()
+                context.fill(CGRect(x: 0, y: 200, width: 100, height: 100))
+            }
+        let photo = UIImage(cgImage: bitmap.cgImage!, scale: 1, orientation: .right)
+
+        let crop = try XCTUnwrap(
+            AnswerCrop.image(photo, box: Box(x0: 0, y0: 0, x1: 1.0 / 3, y1: 0.25)))
+
+        XCTAssertEqual(crop.size, CGSize(width: 150, height: 150))
+        XCTAssertLessThan(try brightness(crop, x: 50, y: 50), 0.1)
+        XCTAssertGreaterThan(try brightness(crop, x: 130, y: 50), 0.9)
+        XCTAssertGreaterThan(try brightness(crop, x: 50, y: 130), 0.9)
+    }
+
+    func testEmptyBoxHasNoCrop() {
+        let photo = UIGraphicsImageRenderer(size: CGSize(width: 10, height: 10)).image { _ in }
+        XCTAssertNil(AnswerCrop.image(photo, box: Box(x0: 0.5, y0: 0.5, x1: 0.5, y1: 0.5)))
+    }
+
+    private func brightness(_ image: UIImage, x: CGFloat, y: CGFloat) throws -> CGFloat {
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let context = try XCTUnwrap(
+            CGContext(
+                data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let cgImage = try XCTUnwrap(image.cgImage)
+        context.draw(
+            cgImage,
+            in: CGRect(
+                x: -x, y: y - CGFloat(cgImage.height) + 1, width: CGFloat(cgImage.width),
+                height: CGFloat(cgImage.height)))
+        return CGFloat(pixel[0]) / 255
+    }
+}
+
 final class SettingsTests: XCTestCase {
     func testValidURL() {
         XCTAssertNotNil(AppSettings.validURL(" https://mathtutor.mackuntu.com "))

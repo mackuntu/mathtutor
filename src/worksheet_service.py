@@ -25,8 +25,14 @@ def generate_for_child(child: Child) -> Worksheet:
     return worksheet
 
 
-def render_printable(worksheet: Worksheet, child: Child) -> str:
-    """Render a worksheet as printable HTML (with serial, without answer key)."""
+def render_printable(
+    worksheet: Worksheet, child: Child, answer_key: bool = False
+) -> str:
+    """Render a new worksheet, or its answer key, as printable HTML.
+
+    Every route that generates sheets renders through here, so the child's name
+    and the serial are always printed.
+    """
     problems = worksheet.problems
     if isinstance(problems, str):
         problems = json.loads(problems)
@@ -36,11 +42,9 @@ def render_printable(worksheet: Worksheet, child: Child) -> str:
     ]
     return render_template(
         "worksheet.html",
-        user=None,
         child=child,
         problems=problem_list,
-        answers=None,
-        worksheet_id=worksheet.id,
+        answers=worksheet.correct_answers if answer_key else None,
         serial_number=worksheet.serial_number,
-        is_answer_key=False,
+        is_answer_key=answer_key,
     )

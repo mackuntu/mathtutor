@@ -86,16 +86,32 @@ final class APIClientTests: XCTestCase {
         XCTAssertTrue(String(decoding: body, as: UTF8.self).hasSuffix("--B--\r\n"))
     }
 
-    func testSetMarksSendsPatchWithStringKeys() async throws {
+    func testEditSendsPatchWithStringKeys() async throws {
         respond(200, ModelsTests.gradeJSON)
 
-        _ = try await client.setMarks(worksheetId: "w-1", marks: [7: .wrong])
+        _ = try await client.edit(
+            worksheetId: "w-1", edits: GradeEdits(marks: [7: .wrong], answers: [9: "10:30"]))
 
         let request = try XCTUnwrap(StubProtocol.requests.first)
         XCTAssertEqual(request.httpMethod, "PATCH")
         XCTAssertEqual(request.url?.path, "/api/grade/w-1")
-        let json = try JSONSerialization.jsonObject(with: request.httpBody ?? Data())
-        XCTAssertEqual(json as? [String: [String: String]], ["marks": ["7": "wrong"]])
+        XCTAssertEqual(
+            try sentJSON(), ["marks": ["7": "wrong"], "answers": ["9": "10:30"]])
+    }
+
+    func testEditSendsOnlyNonEmptyKeys() async throws {
+        respond(200, ModelsTests.gradeJSON)
+
+        _ = try await client.edit(worksheetId: "w-1", edits: GradeEdits(marks: [7: .right]))
+        XCTAssertEqual(try sentJSON(), ["marks": ["7": "right"]])
+
+        _ = try await client.edit(worksheetId: "w-1", edits: GradeEdits(answers: [9: "4"]))
+        XCTAssertEqual(try sentJSON(), ["answers": ["9": "4"]])
+    }
+
+    private func sentJSON() throws -> [String: [String: String]]? {
+        let body = StubProtocol.requests.last?.httpBody ?? Data()
+        return try JSONSerialization.jsonObject(with: body) as? [String: [String: String]]
     }
 
     func testRecentWorksheets() async throws {
@@ -103,8 +119,52 @@ final class APIClientTests: XCTestCase {
             {"worksheets": [{"id": "w1", "serial": "WS-aaaaaaaa", "child_name": "Bob",
               "created_at": 100, "problem_count": 50, "status": "ungraded"}]}
             """)
-        let recent = try await client.recentWorksheets()
+        let recent = try await client.recentWorksheets(childId: nil)
         XCTAssertEqual(recent.map(\.id), ["w1"])
+        XCTAssertEqual(
+            StubProtocol.requests.first?.url?.absoluteString,
+            "https://example.test/api/worksheets/recent")
+    }
+
+    func testAChildsWorksheetsAreFilteredByTheServer() async throws {
+        respond(200, #"{"worksheets": []}"#)
+
+        _ = try await client.recentWorksheets(childId: "c-1")
+
+        XCTAssertEqual(
+            StubProtocol.requests.first?.url?.absoluteString,
+            "https://example.test/api/worksheets/recent?child_id=c-1&limit=50")
+    }
+
+    func testChildren() async throws {
+        respond(200, """
+            {"children": [{"id": "c-1", "name": "Ada", "age": 8, "grade": 3,
+              "totals": {"sheets": 12, "right": 540, "problems": 600, "percent": 90.0,
+                         "needs_review": 1}}]}
+            """)
+
+        let children = try await client.children()
+
+        XCTAssertEqual(StubProtocol.requests.first?.url?.path, "/api/children")
+        XCTAssertEqual(
+            children,
+            [
+                ChildSummary(
+                    id: "c-1", name: "Ada",
+                    totals: ChildTotals(
+                        sheets: 12, right: 540, problems: 600, percent: 90, needsReview: 1))
+            ])
+    }
+
+    func testStoredResult() async throws {
+        respond(200, ModelsTests.gradeJSON)
+
+        let result = try await client.result(worksheetId: "w-1")
+
+        XCTAssertEqual(result.serial, "WS-1a2b3c4d")
+        let request = try XCTUnwrap(StubProtocol.requests.first)
+        XCTAssertEqual(request.httpMethod, "GET")
+        XCTAssertEqual(request.url?.path, "/api/grade/w-1")
     }
 
     func testNotConfiguredWithoutToken() async {
@@ -154,7 +214,7 @@ final class APIClientTests: XCTestCase {
     func testBadSuccessBodyIsServerError() async {
         respond(200, "{}")
         await assertThrows(.server(code: "bad_response", message: "Unexpected server response.")) {
-            _ = try await self.client.recentWorksheets()
+            _ = try await self.client.recentWorksheets(childId: nil)
         }
     }
 

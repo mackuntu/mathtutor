@@ -1,5 +1,9 @@
 """Tests for the page routes."""
 
+import re
+
+import pytest
+
 from src.database.models import Worksheet
 
 
@@ -196,3 +200,55 @@ def test_deleting_one_child_keeps_sibling_history(
     assert sheet_b.serial in html
     assert sheet_a.serial not in html
     assert repository.get_worksheet(sheet_a.id) is None
+
+
+GRADED = {"completed": True, "incorrect_problems": [0]}
+TO_REVIEW = {"grading": {"problems": []}}
+
+
+@pytest.mark.parametrize(
+    "sheets, score",
+    [
+        ([], "No graded sheets yet"),
+        ([{}], "No graded sheets yet"),
+        ([TO_REVIEW], "No graded sheets yet 1 to review"),
+        ([GRADED], "7 / 8 right (87.5%) · 1 sheet"),
+        (
+            [GRADED, GRADED, TO_REVIEW, TO_REVIEW],
+            "14 / 16 right (87.5%) · 2 sheets 2 to review",
+        ),
+    ],
+)
+def test_children_and_past_worksheets_show_the_running_score(
+    client, auth_manager, repository, test_user, test_child, sheets, score
+):
+    """Both pages word the child's total the same way."""
+    for fields in sheets:
+        repository.create_worksheet(
+            Worksheet(child_id=test_child.id, problems=["1 + 1"] * 8, **fields)
+        )
+    client.set_cookie("session_token", auth_manager.create_session(test_user.email))
+
+    for path in ("/children/", f"/worksheets/past/{test_child.id}"):
+        html = client.get(path).get_data(as_text=True)
+        line = html.split("<strong>Score:</strong>")[1].split("</p>")[0]
+        assert " ".join(re.sub(r"<[^>]+>", "", line).split()) == score
+
+
+def test_each_child_card_shows_its_own_score(
+    client, auth_manager, repository, test_user
+):
+    from src.database.models import Child
+
+    for name, count in (("Amy", 1), ("Ben", 3)):
+        child = Child(parent_email=test_user.email, name=name, age=8, grade=3)
+        repository.create_child(child)
+        repository.create_worksheet(
+            Worksheet(child_id=child.id, problems=["1 + 1"] * count, completed=True)
+        )
+    client.set_cookie("session_token", auth_manager.create_session(test_user.email))
+
+    html = client.get("/children/").get_data(as_text=True)
+
+    amy, ben = html.index("1 / 1 right"), html.index("3 / 3 right")
+    assert html.index("Amy") < amy < html.index("Ben") < ben

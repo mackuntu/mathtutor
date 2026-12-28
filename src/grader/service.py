@@ -2,22 +2,28 @@
 
 One grading result per worksheet; the latest write wins. Photo grading writes
 the same score fields as manual web grading (``incorrect_problems`` as 0-based
-indices, ``completed``). While any mark is ``check`` the sheet is not
-``completed``: it shows as "needs review" and is not scored.
+indices, ``completed``), and manual grading rewrites the photo marks to match.
+While any mark is ``check`` the sheet is not ``completed``: it shows as "needs
+review" and is not scored.
 """
 
 import logging
+import re
 from typing import Callable, Optional
 
 from ..database import PostgresRepository
 from ..database.models import Child, Model, Worksheet
 from . import reader
-from .matching import CHECK, WRONG, match_answer
+from .matching import CHECK, RIGHT, WRONG, match_answer
 
 logger = logging.getLogger(__name__)
 
 MARKS = ("right", "wrong", "check")
 MAX_PHOTO_BYTES = 4 * 1024 * 1024
+MAX_ANSWER_LENGTH = 40
+
+# A 1-based problem number as a JSON key. Not str.isdigit(): that accepts "²".
+_NUMBER = re.compile(r"[1-9][0-9]{0,3}")
 
 # ReaderError.code -> (HTTP status, API error code)
 _READER_ERRORS = {
@@ -57,11 +63,32 @@ def _not_found() -> GradeError:
     return GradeError(404, "not_found", "Worksheet not found.")
 
 
+def _owned_photo_graded(
+    repository: PostgresRepository, worksheet: Optional[Worksheet], owner_email: str
+):
+    """(worksheet, child) if the owner's child has this sheet and it was graded
+    from a photo, else 404."""
+    found = _owned(repository, worksheet, owner_email)
+    if found is None or found[0].grading is None:
+        raise _not_found()
+    return found
+
+
 def _key(worksheet: Worksheet, number: int) -> Optional[str]:
     answers = worksheet.correct_answers or []
     if number > len(answers) or answers[number - 1] is None:
         return None
     return str(answers[number - 1])
+
+
+def _text(worksheet: Worksheet, number: int) -> str:
+    """The problem as printed: its text and prompt, whichever it has."""
+    if number > worksheet.problem_count:
+        return ""
+    problem = worksheet.problems[number - 1]
+    if not isinstance(problem, dict):  # Older worksheets stored bare strings.
+        return str(problem)
+    return " · ".join(filter(None, (problem.get("text"), problem.get("prompt"))))
 
 
 def _apply_score(worksheet: Worksheet) -> None:
@@ -74,8 +101,14 @@ def _apply_score(worksheet: Worksheet) -> None:
 
 
 def build_result(worksheet: Worksheet, child: Child) -> dict:
-    """The GradeResult the app shows (see the photo-grader plan)."""
+    """The GradeResult the app shows (see the scores-and-corrections plan).
+
+    Call it after saving: the child's totals are read from the database.
+    """
     grading = worksheet.grading
+    totals = PostgresRepository().get_child_totals(child.parent_email)
+    if child.id not in totals:  # Deleted, with its sheets, during the read.
+        raise _not_found()
     problems = [
         {
             "number": p["number"],
@@ -83,13 +116,19 @@ def build_result(worksheet: Worksheet, child: Child) -> dict:
             "correct_answer": _key(worksheet, p["number"]) or "",
             "mark": p["mark"],
             "box": p["box"],
+            "text": _text(worksheet, p["number"]),
+            # Stored only once the owner has typed an answer over the reader's.
+            "read_answer": p.get("read_answer", p["kid_answer"]),
+            "corrected": "read_answer" in p,
         }
         for p in grading["problems"]
     ]
     return {
         "worksheet_id": worksheet.id,
         "serial": worksheet.serial_number,
+        "child_id": child.id,
         "child_name": child.name,
+        "child_totals": totals[child.id].to_dict(),
         "graded_at": grading["graded_at"],
         "tally": {m: sum(p["mark"] == m for p in problems) for m in MARKS},
         "problems": problems,
@@ -180,32 +219,91 @@ def grade_photo(
     return build_result(worksheet, child)
 
 
-def parse_marks(body) -> dict:
-    """Validate a PATCH body ``{"marks": {"<number>": mark}}`` -> {int: mark}."""
-    marks = body.get("marks") if isinstance(body, dict) else None
-    if not isinstance(marks, dict) or not marks:
-        raise GradeError(400, "bad_marks", 'Send {"marks": {"<number>": "<mark>"}}.')
+def stored_result(worksheet_id: str, owner_email: str) -> dict:
+    """The saved GradeResult of a photo-graded sheet, to open it again."""
+    repository = PostgresRepository()
+    worksheet = repository.get_worksheet(worksheet_id)
+    return build_result(*_owned_photo_graded(repository, worksheet, owner_email))
+
+
+def _valid_mark(mark) -> Optional[str]:
+    return mark if mark in MARKS else None
+
+
+def _valid_answer(answer) -> Optional[str]:
+    """The trimmed text, or None unless it is 1 to 40 printable characters."""
+    text = answer.strip() if isinstance(answer, str) else ""
+    return text if text.isprintable() and 0 < len(text) <= MAX_ANSWER_LENGTH else None
+
+
+def _parse_entries(entries, error: str, valid: Callable) -> dict:
+    """``{"<number>": value}`` -> ``{int: valid(value)}``; None means not sent."""
+    if entries is None:
+        return {}
+    if not isinstance(entries, dict):
+        raise GradeError(400, error, "Send an object keyed by problem number.")
     parsed = {}
-    for number, mark in marks.items():
-        if not str(number).isdigit() or mark not in MARKS:
-            raise GradeError(400, "bad_marks", f"Invalid mark {number!r}: {mark!r}.")
-        parsed[int(number)] = mark
+    for number, sent in entries.items():
+        value = valid(sent)
+        if value is None or not _NUMBER.fullmatch(number):
+            raise GradeError(400, error, f"Invalid entry {number!r}: {sent!r}.")
+        parsed[int(number)] = value
     return parsed
 
 
-def apply_marks(worksheet_id: str, owner_email: str, marks: dict) -> dict:
-    """Owner flips marks on a photo-graded sheet; saves and returns GradeResult."""
+def parse_edits(body) -> tuple[dict, dict]:
+    """Validate a PATCH body and return its (marks, answers), keyed by number.
+
+    ``{"marks": {"<number>": mark}, "answers": {"<number>": text}}``; at least
+    one entry is required.
+    """
+    body = body if isinstance(body, dict) else {}
+    marks = _parse_entries(body.get("marks"), "bad_marks", _valid_mark)
+    answers = _parse_entries(body.get("answers"), "bad_answers", _valid_answer)
+    if not marks and not answers:
+        only_answers = "answers" in body and "marks" not in body
+        raise GradeError(
+            400,
+            "bad_answers" if only_answers else "bad_marks",
+            'Send {"marks": {"<number>": "<mark>"}, "answers": {"<number>": "<text>"}}.',
+        )
+    return marks, answers
+
+
+def apply_edits(
+    worksheet_id: str, owner_email: str, marks: dict, answers: dict
+) -> dict:
+    """Owner corrects a photo-graded sheet; saves and returns GradeResult.
+
+    A typed answer is marked like a read one; an explicit mark then wins.
+    """
     repository = PostgresRepository()
-    found = _owned(repository, repository.get_worksheet(worksheet_id), owner_email)
-    if found is None or found[0].grading is None:
-        raise _not_found()
-    worksheet, child = found
-    by_number = {p["number"]: p for p in worksheet.grading["problems"]}
-    unknown = sorted(set(marks) - set(by_number))
-    if unknown:
-        raise GradeError(400, "bad_marks", f"No problem numbered {unknown[0]}.")
-    for number, mark in marks.items():
-        by_number[number]["mark"] = mark
-    _apply_score(worksheet)
-    repository.update_worksheet(worksheet)
+    with repository.locked_worksheet(worksheet_id) as locked:
+        worksheet, child = _owned_photo_graded(repository, locked, owner_email)
+        by_number = {p["number"]: p for p in worksheet.grading["problems"]}
+        for edits, error in ((marks, "bad_marks"), (answers, "bad_answers")):
+            unknown = sorted(set(edits) - set(by_number))
+            if unknown:
+                raise GradeError(400, error, f"No problem numbered {unknown[0]}.")
+        for number, text in answers.items():
+            problem = by_number[number]
+            problem.setdefault("read_answer", problem["kid_answer"])
+            problem["kid_answer"] = text
+            problem["mark"] = match_answer(text, _key(worksheet, number), "high")
+        for number, mark in marks.items():
+            by_number[number]["mark"] = mark
+        _apply_score(worksheet)
+        repository.update_worksheet(worksheet)
     return build_result(worksheet, child)
+
+
+def apply_manual_grades(worksheet: Worksheet, incorrect: list) -> None:
+    """Grade by hand: the 0-based ``incorrect`` problems are wrong, the rest right.
+
+    Photo marks, if any, are rewritten to match so none is left to check.
+    """
+    if worksheet.grading is not None:
+        for p in worksheet.grading["problems"]:
+            p["mark"] = WRONG if p["number"] - 1 in incorrect else RIGHT
+    worksheet.incorrect_problems = incorrect
+    worksheet.completed = True

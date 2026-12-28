@@ -19,7 +19,7 @@ struct PickWorksheetView: View {
                             Text("\(worksheet.childName) · \(worksheet.serial)").font(.body)
                             Text(
                                 "\(worksheet.createdDate.formatted(date: .abbreviated, time: .shortened))"
-                                    + " · \(worksheet.problemCount) problems · \(Self.label(worksheet.status))"
+                                    + " · \(worksheet.problemCount) problems · \(worksheet.statusText)"
                             )
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -36,13 +36,5 @@ struct PickWorksheetView: View {
             if loading && worksheets.isEmpty { ProgressView() }
         }
         .refreshable { await onRefresh() }
-    }
-
-    static func label(_ status: String) -> String {
-        switch status {
-        case "graded": return "graded"
-        case "needs_review": return "needs review"
-        default: return "not graded"
-        }
     }
 }

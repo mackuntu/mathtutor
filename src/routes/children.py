@@ -27,7 +27,12 @@ def list_children():
         return redirect(url_for("auth.login"))
 
     children = repository.get_children_by_parent(user.email)
-    return render_template("children.html", user=user, children=children)
+    return render_template(
+        "children.html",
+        user=user,
+        children=children,
+        totals=repository.get_child_totals(user.email),
+    )
 
 
 @bp.route("/", methods=["POST"])

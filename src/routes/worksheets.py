@@ -16,9 +16,10 @@ from flask import (
 
 from ..database import get_repository
 from ..database.models import Worksheet as WorksheetModel
+from ..grader import service as grader
 from ..problem_generator import ProblemGenerator
-from ..worksheet_service import generate_for_child
-from .common import get_current_user
+from ..worksheet_service import generate_for_child, render_printable
+from .common import get_current_user, json_body
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -136,32 +137,11 @@ def generate_both():
                 f"Worksheet created with serial_number={worksheet.serial_number}"
             )
 
-            problem_list = problems
-
-            # Generate worksheet HTML
+            # Generate worksheet and answer key HTML
             html_start = time.time()
-            logger.info("Generating worksheet HTML")
-            worksheet_html = render_template(
-                "worksheet.html",
-                problems=problem_list,
-                answers=None,
-                is_answer_key=False,
-                is_preview=False,
-                serial_number=worksheet.serial_number,
-                user=user,
-            )
-
-            # Generate answer key HTML
-            logger.info("Generating answer key HTML")
-            answer_key_html = render_template(
-                "worksheet.html",
-                problems=problem_list,
-                answers=answers,
-                is_answer_key=True,
-                is_preview=False,
-                serial_number=worksheet.serial_number,
-                user=user,
-            )
+            logger.info("Generating worksheet and answer key HTML")
+            worksheet_html = render_printable(worksheet, child)
+            answer_key_html = render_printable(worksheet, child, answer_key=True)
             html_time = time.time() - html_start
             logger.info(f"HTML generation took: {html_time:.2f} seconds")
 
@@ -205,15 +185,7 @@ def generate_worksheet_route():
         flash("Child not found.", "error")
         return redirect(url_for("pages.index"))
 
-    worksheet = generate_for_child(child)
-
-    return render_template(
-        "worksheet.html",
-        user=user,
-        child=child,
-        problems=worksheet.problems,
-        worksheet_id=worksheet.id,
-    )
+    return render_printable(generate_for_child(child), child)
 
 
 @bp.route("/<worksheet_id>/submit", methods=["POST"])
@@ -253,10 +225,11 @@ def submit_worksheet(worksheet_id):
             else:
                 answers.append(None)
 
-        worksheet.answers = answers
-        worksheet.incorrect_problems = incorrect_problems
-        worksheet.completed = True
-        repository.update_worksheet(worksheet)
+        with repository.locked_worksheet(worksheet_id) as worksheet:
+            if worksheet:
+                worksheet.answers = answers
+                grader.apply_manual_grades(worksheet, incorrect_problems)
+                repository.update_worksheet(worksheet)
         flash("Worksheet submitted successfully!", "success")
     except (TypeError, ValueError):
         flash("Please enter valid numbers for all answers.", "error")
@@ -352,6 +325,7 @@ def past_worksheets(child_id):
         user=user,
         child=child,
         worksheets=worksheets,
+        totals=repository.get_child_totals(user.email)[child.id],
         past_scores=past_scores,
         past_dates=past_dates,
     )
@@ -468,22 +442,34 @@ def submit_grades(worksheet_id):
     if not user:
         return jsonify({"success": False, "error": "Not authenticated"}), 401
 
-    worksheet = repository.get_worksheet(worksheet_id)
-    if not worksheet:
-        return jsonify({"success": False, "error": "Worksheet not found"}), 404
-
-    child = repository.get_child_by_id(worksheet.child_id)
-    if not child or child.parent_email != user.email:
-        return jsonify({"success": False, "error": "Access denied"}), 403
+    data = json_body()
+    submitted = data.get("incorrect_problems") if isinstance(data, dict) else None
 
     try:
-        data = request.get_json()
-        incorrect_problems = data.get("incorrect_problems", [])
+        with repository.locked_worksheet(worksheet_id) as worksheet:
+            if not worksheet:
+                return jsonify({"success": False, "error": "Worksheet not found"}), 404
 
-        # Update worksheet with incorrect problems and mark as completed
-        worksheet.incorrect_problems = incorrect_problems
-        worksheet.completed = True
-        repository.update_worksheet(worksheet)
+            child = repository.get_child_by_id(worksheet.child_id)
+            if not child or child.parent_email != user.email:
+                return jsonify({"success": False, "error": "Access denied"}), 403
+
+            # type(), not isinstance(): JSON true is an int in Python.
+            if not isinstance(submitted, list) or any(
+                type(i) is not int for i in submitted
+            ):
+                error = "incorrect_problems must be a list of problem indexes"
+                return jsonify({"success": False, "error": error}), 400
+
+            # Handle problems which could be a list or a string
+            if isinstance(worksheet.problems, str):
+                problems = json.loads(worksheet.problems)
+            else:
+                problems = worksheet.problems
+
+            incorrect_problems = sorted(set(submitted) & set(range(len(problems))))
+            grader.apply_manual_grades(worksheet, incorrect_problems)
+            repository.update_worksheet(worksheet)
 
         return jsonify({"success": True})
     except Exception as e:
