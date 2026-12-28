@@ -134,6 +134,19 @@ final class SettingsTests: XCTestCase {
         XCTAssertFalse(settings.hasToken)
     }
 
+    func testApplyPairingSavesServerAndTokenTogether() {
+        let defaults = UserDefaults(suiteName: "test.\(UUID().uuidString)")!
+        let store = TokenStore(service: "test.\(UUID().uuidString)", account: "t")
+        defer { store.delete() }
+        let settings = AppSettings(defaults: defaults, tokens: store)
+
+        XCTAssertTrue(settings.applyPairing(server: "https://example.test", token: "mt_pair"))
+        XCTAssertTrue(settings.hasToken)
+        XCTAssertEqual(settings.host, "example.test")
+        XCTAssertEqual(settings.config?.token, "mt_pair")
+        settings.disconnect()
+        XCTAssertFalse(settings.hasToken)
+    }
     func testApplyFormSavesTrimmedURLAndToken() {
         let defaults = UserDefaults(suiteName: "test.\(UUID().uuidString)")!
         let store = TokenStore(service: "test.\(UUID().uuidString)", account: "t")

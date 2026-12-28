@@ -3,42 +3,70 @@ import SwiftUI
 struct SettingsView: View {
     let api: GraderAPI
     @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var pairing: PairingSession
     @Environment(\.dismiss) private var dismiss
 
     @State private var server = ""
+    @State private var initialServer = ""
     @State private var token = ""
     @State private var status: String?
     @State private var testing = false
+    @State private var manualOpen = false
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Server") {
-                    TextField("https://mathtutor.mackuntu.com", text: $server)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-                Section {
-                    SecureField(settings.hasToken ? "Saved (paste to replace)" : "mt_…", text: $token)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    if settings.hasToken {
-                        Button("Remove token", role: .destructive) {
-                            settings.setToken("")
+                if settings.hasToken {
+                    Section {
+                        HStack(spacing: 12) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                                .font(.title2)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Connected").font(.headline)
+                                Text(settings.host).foregroundStyle(.secondary)
+                            }
+                        }
+                        Button("Scan new QR code") {
+                            if persist() {
+                                dismiss()
+                                pairing.startScan()
+                            }
+                        }
+                        Button("Disconnect", role: .destructive) {
+                            settings.disconnect()
+                            pairing.dismissBanner()
                             token = ""
-                            status = "Token removed."
+                            server = settings.serverURL
+                            initialServer = settings.serverURL
+                            status = nil
                         }
                     }
-                } header: {
-                    Text("Device token")
-                } footer: {
-                    Text("Create one on the site under Settings → Devices, then paste it here. It is kept in this iPhone's Keychain.")
+                } else {
+                    Section {
+                        Button("Scan QR code") {
+                            if persist() {
+                                dismiss()
+                                pairing.startScan()
+                            }
+                        }
+                    }
                 }
                 Section {
-                    Button(testing ? "Testing…" : "Save and test connection") { save() }
-                        .disabled(testing)
-                    if let status { Text(status).font(.footnote) }
+                    DisclosureGroup("Manual setup", isExpanded: $manualOpen) {
+                        TextField("https://mathtutor.mackuntu.com", text: $server)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        SecureField(settings.hasToken ? "Saved (paste to replace)" : "mt_…", text: $token)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button(testing ? "Testing…" : "Save and test connection") { save() }
+                            .disabled(testing)
+                        if let status { Text(status).font(.footnote) }
+                    }
+                } footer: {
+                    Text("For a Raspberry Pi token, or if you need to paste a server URL and token by hand.")
                 }
             }
             .navigationTitle("Settings")
@@ -49,7 +77,12 @@ struct SettingsView: View {
                     }
                 }
             }
-            .onAppear { if server.isEmpty { server = settings.serverURL } }
+            .onAppear {
+                server = settings.serverURL
+                initialServer = settings.serverURL
+                manualOpen = pairing.expandManual
+                pairing.expandManual = false
+            }
             .onDisappear { persist(allowInvalidURL: true) }
         }
     }
@@ -58,9 +91,12 @@ struct SettingsView: View {
     @discardableResult
     private func persist(allowInvalidURL: Bool = false) -> Bool {
         let urlText = server.trimmingCharacters(in: .whitespacesAndNewlines)
-        let urlToSave = urlText.isEmpty ? settings.serverURL : urlText
+        // Keep a server changed by QR pairing while this sheet was open unless the user edited the field.
+        let urlToSave = (urlText.isEmpty || server == initialServer) ? settings.serverURL : urlText
         if settings.apply(server: urlToSave, token: token) {
             token = ""
+            server = settings.serverURL
+            initialServer = settings.serverURL
             return true
         }
         if AppSettings.validURL(urlToSave) == nil {
@@ -69,15 +105,18 @@ struct SettingsView: View {
                 if trimmed.isEmpty { return true }
                 guard settings.setToken(trimmed) else {
                     status = "Couldn't save the device token on this iPhone."
+                    manualOpen = true
                     return false
                 }
                 token = ""
                 return true
             }
             status = "Enter a valid https:// URL."
+            manualOpen = true
             return false
         }
         status = "Couldn't save the device token on this iPhone."
+        manualOpen = true
         return false
     }
 

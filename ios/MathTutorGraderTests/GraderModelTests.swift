@@ -115,6 +115,17 @@ final class GraderModelTests: XCTestCase {
 
         XCTAssertEqual(model.phase, .idle)
         XCTAssertEqual(model.failure?.message, "Couldn't grade the photo. Not a MathTutor sheet.")
+        XCTAssertEqual(model.failure?.needsScan, false)
+    }
+
+    func testUnauthorizedAsksToScanAgain() async {
+        api.gradeResults = [.failure(APIError.unauthorized)]
+
+        await model.grade(photo)
+
+        XCTAssertEqual(model.phase, .idle)
+        XCTAssertEqual(model.failure?.message, "This iPhone was disconnected from MathTutor.")
+        XCTAssertEqual(model.failure?.needsScan, true)
     }
 
     func testFailureIsUnseenUntilShownThenStaysUntilDismissed() async {

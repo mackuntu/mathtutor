@@ -8,6 +8,7 @@ struct RootView: View {
 
     let api: GraderAPI
     @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var pairing: PairingSession
     @StateObject private var model: GraderModel
     @State private var screen = Screen.grade
     @State private var showSettings = false
@@ -19,25 +20,76 @@ struct RootView: View {
 
     var body: some View {
         TabView(selection: $screen) {
-            GradeView(model: model, showSettings: $showSettings)
+            GradeView(model: model, showSettings: $showSettings, openManual: openManual)
                 .tabItem { Label("Grade", systemImage: "doc.text.viewfinder") }
                 .tag(Screen.grade)
                 .badge(hasUnseenFailure ? Text("!") : nil)
-            ScoresView(api: api, showSettings: $showSettings)
+            ScoresView(api: api, showSettings: $showSettings, openManual: openManual)
                 .tabItem { Label("Scores", systemImage: "chart.bar.fill") }
                 .tag(Screen.scores)
         }
         .sheet(isPresented: $showSettings) { SettingsView(api: api) }
+        .fullScreenCover(isPresented: $pairing.showScanner) {
+            QRScannerView(pairing: pairing, onManual: {
+                pairing.closeScanner()
+                openManual()
+            })
+        }
+        .overlay {
+            if pairing.phase == .connecting && !pairing.showScanner {
+                ZStack {
+                    Color.black.opacity(0.25).ignoresSafeArea()
+                    ProgressView("Connecting…")
+                        .padding(24)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                }
+            }
+        }
+        .alert(
+            pairingFailureTitle,
+            isPresented: Binding(
+                get: {
+                    if pairing.showScanner { return false }
+                    if case .failed = pairing.phase { return true }
+                    return false
+                },
+                set: { if !$0 { pairing.closeScanner() } }
+            )
+        ) {
+            Button("Scan QR code") { pairing.startScan() }
+            Button("Enter manually") { openManual() }
+            Button("Cancel", role: .cancel) { pairing.closeScanner() }
+        } message: {
+            Text(pairingFailureMessage)
+        }
         .onChange(of: hasUnseenFailure && screen == .grade && !showSettings) { _, inFront in
             if inFront { model.failureSeen() }
         }
         .onChange(of: model.failure?.message) { _, message in
             if let message { AccessibilityNotification.Announcement(message).post() }
         }
-        .onAppear { if !settings.hasToken { showSettings = true } }
     }
 
     private var hasUnseenFailure: Bool { model.failure?.seen == false }
+
+    private func openManual() {
+        pairing.expandManual = true
+        showSettings = true
+    }
+
+    private var pairingFailureTitle: String {
+        if case .failed(let failure) = pairing.phase {
+            return failure.errorDescription ?? "Couldn't connect"
+        }
+        return "Couldn't connect"
+    }
+
+    private var pairingFailureMessage: String {
+        if case .failed(let failure) = pairing.phase {
+            return failure.errorDescription ?? ""
+        }
+        return ""
+    }
 }
 
 struct SettingsButton: View {
@@ -57,13 +109,26 @@ struct SettingsButton: View {
 struct GradeView: View {
     @ObservedObject var model: GraderModel
     @Binding var showSettings: Bool
+    var openManual: () -> Void
+    @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var pairing: PairingSession
 
     var body: some View {
         NavigationStack {
             content
                 .safeAreaInset(edge: .top) {
-                    if let failure = model.failure {
-                        ErrorNotice(text: failure.message, onDismiss: model.dismissFailure)
+                    VStack(spacing: 0) {
+                        if let host = pairing.connectedBannerHost {
+                            ConnectedPill(host: host)
+                        }
+                        if let failure = model.failure {
+                            ErrorNotice(
+                                text: failure.message,
+                                onDismiss: model.dismissFailure,
+                                actionTitle: failure.needsScan ? "Scan QR code" : nil,
+                                action: failure.needsScan ? { pairing.startScan() } : nil
+                            )
+                        }
                     }
                 }
                 .navigationTitle(title)
@@ -95,7 +160,14 @@ struct GradeView: View {
     private var content: some View {
         switch model.phase {
         case .idle:
-            CaptureView { image in Task { await model.grade(image) } }
+            if settings.hasToken {
+                CaptureView { image in Task { await model.grade(image) } }
+            } else {
+                ConnectView(
+                    onScan: { pairing.startScan() },
+                    onManual: openManual
+                )
+            }
         case .grading:
             GradingProgressView(photo: model.photo)
         case .result:

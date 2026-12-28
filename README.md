@@ -50,6 +50,7 @@ src/
 ├── auth.py                # Authentication manager
 ├── config.py              # Configuration
 ├── device_tokens.py       # Revocable device tokens, bearer auth for /api
+├── device_pairing.py      # Short-lived QR pairing codes for the iPhone app
 ├── problem_generator.py   # Math problem generation
 ├── problem_generators/    # Strategy classes per problem family
 ├── database/              # Postgres: db.py, schema.sql, models.py, repository.py

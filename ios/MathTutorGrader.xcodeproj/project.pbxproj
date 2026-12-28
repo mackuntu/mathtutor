@@ -254,7 +254,8 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Grader;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Take a photo of a filled-in worksheet to grade it.";
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Take a photo of a filled-in worksheet to grade it, or scan a pairing QR code from MathTutor Settings → Devices.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Choose a photo of a filled-in worksheet to grade it.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -284,7 +285,8 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Grader;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Take a photo of a filled-in worksheet to grade it.";
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Take a photo of a filled-in worksheet to grade it, or scan a pairing QR code from MathTutor Settings → Devices.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Choose a photo of a filled-in worksheet to grade it.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;

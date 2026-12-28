@@ -63,7 +63,8 @@ def db(pg_url, monkeypatch):
     with psycopg.connect(pg_url, autocommit=True) as conn:
         db_module.ensure_schema(conn)
         conn.execute(
-            "TRUNCATE users, children, sessions, worksheets, device_tokens CASCADE"
+            "TRUNCATE users, children, sessions, worksheets, device_tokens, "
+            "device_pairing_codes CASCADE"
         )
     yield pg_url
 

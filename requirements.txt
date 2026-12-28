@@ -13,3 +13,6 @@ anthropic==2.23.0
 
 # Database
 psycopg[binary]==3.3.8
+
+# QR codes for iPhone pairing (inline SVG, no CDN)
+segno==1.6.6

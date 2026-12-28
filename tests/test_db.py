@@ -6,7 +6,14 @@ from psycopg.rows import dict_row
 
 from src.database import db as db_module
 
-TABLES = {"users", "children", "sessions", "worksheets", "device_tokens"}
+TABLES = {
+    "users",
+    "children",
+    "sessions",
+    "worksheets",
+    "device_tokens",
+    "device_pairing_codes",
+}
 
 
 def _table_names(conn):

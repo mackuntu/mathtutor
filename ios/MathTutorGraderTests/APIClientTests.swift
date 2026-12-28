@@ -190,10 +190,10 @@ final class APIClientTests: XCTestCase {
     func testUnauthorizedIsNotReportedAsMissingSettings() {
         XCTAssertEqual(
             APIError.unauthorized.localizedDescription,
-            "The device token was rejected. Paste a new one in Settings.")
+            "This iPhone was disconnected from MathTutor.")
         XCTAssertEqual(
             APIError.notConfigured.localizedDescription,
-            "Add the server URL and device token in Settings.")
+            "Connect this iPhone to MathTutor.")
         XCTAssertNotEqual(
             APIError.unauthorized.localizedDescription, APIError.notConfigured.localizedDescription)
     }
