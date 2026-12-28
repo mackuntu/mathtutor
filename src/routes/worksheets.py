@@ -17,7 +17,7 @@ from flask import (
 from ..database import get_repository
 from ..database.models import Worksheet as WorksheetModel
 from ..problem_generator import ProblemGenerator
-from ..worksheet_service import generate_for_child
+from ..worksheet_service import generate_for_child, render_printable
 from .common import get_current_user
 
 # Configure logging
@@ -136,32 +136,11 @@ def generate_both():
                 f"Worksheet created with serial_number={worksheet.serial_number}"
             )
 
-            problem_list = problems
-
-            # Generate worksheet HTML
+            # Generate worksheet and answer key HTML
             html_start = time.time()
-            logger.info("Generating worksheet HTML")
-            worksheet_html = render_template(
-                "worksheet.html",
-                problems=problem_list,
-                answers=None,
-                is_answer_key=False,
-                is_preview=False,
-                serial_number=worksheet.serial_number,
-                user=user,
-            )
-
-            # Generate answer key HTML
-            logger.info("Generating answer key HTML")
-            answer_key_html = render_template(
-                "worksheet.html",
-                problems=problem_list,
-                answers=answers,
-                is_answer_key=True,
-                is_preview=False,
-                serial_number=worksheet.serial_number,
-                user=user,
-            )
+            logger.info("Generating worksheet and answer key HTML")
+            worksheet_html = render_printable(worksheet, child)
+            answer_key_html = render_printable(worksheet, child, answer_key=True)
             html_time = time.time() - html_start
             logger.info(f"HTML generation took: {html_time:.2f} seconds")
 
@@ -205,15 +184,7 @@ def generate_worksheet_route():
         flash("Child not found.", "error")
         return redirect(url_for("pages.index"))
 
-    worksheet = generate_for_child(child)
-
-    return render_template(
-        "worksheet.html",
-        user=user,
-        child=child,
-        problems=worksheet.problems,
-        worksheet_id=worksheet.id,
-    )
+    return render_printable(generate_for_child(child), child)
 
 
 @bp.route("/<worksheet_id>/submit", methods=["POST"])
