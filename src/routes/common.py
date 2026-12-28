@@ -24,6 +24,14 @@ def get_current_user():
     return user
 
 
+def json_body():
+    """The request's JSON, or None if it is missing, invalid or nested too deep."""
+    try:
+        return request.get_json(silent=True)
+    except RecursionError:
+        return None
+
+
 def login_required(view):
     """Redirect to login unless the session cookie is valid; sets ``g.user``."""
 

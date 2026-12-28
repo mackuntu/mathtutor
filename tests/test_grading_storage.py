@@ -69,8 +69,8 @@ def test_grading_roundtrip_on_create_and_update(repository, test_child):
     assert repository.get_worksheet(worksheet.id).grading == GRADING
 
 
-def test_manual_grading_keeps_photo_result(repository, test_child):
-    """Manual web grading writes the score fields and leaves `grading` alone."""
+def test_updating_the_score_keeps_photo_result(repository, test_child):
+    """The repository stores the score fields and `grading` independently."""
     worksheet = Worksheet(child_id=test_child.id, problems=[{"text": "1 + 1"}])
     worksheet.grading = GRADING
     repository.create_worksheet(worksheet)
