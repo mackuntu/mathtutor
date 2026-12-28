@@ -154,73 +154,331 @@ final class MarkLayoutTests: XCTestCase {
         XCTAssertEqual(rect, CGRect(x: 5, y: -60, width: 200, height: 200))
     }
 
-    // A sheet at phone width: columns 70 pt apart, rows 38 pt apart.
-    private let phone = CGRect(x: 0, y: 0, width: 370, height: 490)
+    // MARK: A whole sheet
 
-    private func answer(column: Int, row: Int, width: Double = 28, height: Double = 11) -> Box {
-        let x = 45 + 70 * Double(column)
-        let y = 100 + 38 * Double(row)
-        return Box(
-            x0: (x - width / 2) / 370, y0: (y - height / 2) / 490,
-            x1: (x + width / 2) / 370, y1: (y + height / 2) / 490)
+    /// 50 problems, all wrong, as on a photo 390 pt wide. Spacing and sizes are measured from
+    /// sheets the site printed.
+    private enum Sheet {
+        static let photo = CGRect(x: 0, y: 0, width: 390, height: 505)
+        static let answers = [("7", 5.0), ("5/8", 12), ("150", 13), ("11:15", 21), ("16962", 24)]
+
+        /// The answer's column and row both change its length.
+        static func answer(_ number: Int) -> (text: String, width: Double) {
+            let index = number - 1
+            return answers[(index % 5 + index / 5) % 5]
+        }
+
+        /// Of the printed problem; children don't write exactly in the middle.
+        static func center(_ number: Int) -> CGPoint {
+            let index = number - 1
+            return CGPoint(x: 54.8 + 71.6 * Double(index % 5), y: 92 + 27 * Double(index / 5))
+        }
+
+        static func written(_ number: Int) -> CGRect {
+            let offset = [0.0, 3, -2, 2, -3, 1, -1][number % 7]
+            let width = answer(number).width
+            return CGRect(
+                x: center(number).x + offset - width / 2, y: center(number).y - 3.6, width: width,
+                height: 7.2)
+        }
+
+        /// The widest print, above the answer: it sticks out to the right of its column.
+        static func printed(_ number: Int) -> CGRect {
+            CGRect(x: center(number).x - 13.6, y: center(number).y - 17, width: 45, height: 8)
+        }
+
+        static func problems(unlocated: Set<Int> = []) -> [GradedProblem] {
+            (1...50).map { number in
+                let rect = written(number)
+                return GradedProblem(
+                    number: number, kidAnswer: "0", correctAnswer: answer(number).text,
+                    mark: .wrong,
+                    box: unlocated.contains(number)
+                        ? nil
+                        : Box(
+                            x0: rect.minX / 390, y0: rect.minY / 505, x1: rect.maxX / 390,
+                            y1: rect.maxY / 505))
+            }
+        }
+
+        /// `rect` where it is when the photo is shown in `imageRect`.
+        static func shown(_ rect: CGRect, in imageRect: CGRect) -> CGRect {
+            let scale = imageRect.width / 390
+            return CGRect(
+                x: imageRect.minX + rect.minX * scale, y: imageRect.minY + rect.minY * scale,
+                width: rect.width * scale, height: rect.height * scale)
+        }
     }
 
-    func testTapTargetCoversAnswerAndMarkAndIsAtLeast44() {
-        let box = answer(column: 1, row: 1)
-        let target = MarkLayout.tapRect(box, in: phone)
-        let size = MarkLayout.markSize(box, in: phone)
-        let mark = MarkLayout.markCenter(box, in: phone, markSize: size)
-        XCTAssertTrue(target.contains(MarkLayout.answerRect(box, in: phone)))
-        XCTAssertTrue(target.contains(mark))
-        XCTAssertGreaterThanOrEqual(target.width, 43.999)
-        XCTAssertGreaterThanOrEqual(target.height, 43.999)
-        // Still clear of the next column's answer.
-        XCTAssertLessThan(
-            target.maxX, MarkLayout.answerRect(answer(column: 2, row: 1), in: phone).minX)
+    private func place(_ problems: [GradedProblem], in imageRect: CGRect) -> [PlacedProblem] {
+        MarkLayout.place(problems, columns: SheetColumns(problems), in: imageRect)
     }
 
-    func testLabelStaysBetweenItsAnswerAndTheNextColumn() {
-        let boxes = (0..<10).flatMap { row in (0..<5).map { self.answer(column: $0, row: row) } }
-        for box in boxes {
-            for width in [12.0, 40, 60] {
-                let label = MarkLayout.labelRect(
-                    box, labelSize: CGSize(width: width, height: 12), others: boxes, in: phone)
-                XCTAssertGreaterThan(label.width, 0)
-                XCTAssertLessThanOrEqual(label.maxX, phone.maxX)
-                for other in boxes {
-                    XCTAssertFalse(
-                        label.intersects(MarkLayout.answerRect(other, in: phone)),
-                        "\(label) covers \(other)")
+    func testEveryPointOfAMarkOpensItsOwnProblem() {
+        for rowPitch in [27.0, 20] {
+            let scale = rowPitch / 27
+            let placed = place(
+                Sheet.problems(),
+                in: Sheet.photo.applying(CGAffineTransform(scaleX: scale, y: scale)))
+            XCTAssertEqual(placed[5].mark.midY - placed[0].mark.midY, rowPitch, accuracy: 0.001)
+            for item in placed {
+                let mark = item.mark
+                var opened: Set<Int?> = []
+                for x in stride(from: mark.minX, through: mark.maxX, by: 0.5) {
+                    for y in stride(from: mark.minY, through: mark.maxY, by: 0.5)
+                    where hypot(x - mark.midX, y - mark.midY) <= mark.width / 2 {
+                        opened.insert(MarkLayout.problem(at: CGPoint(x: x, y: y), among: placed))
+                    }
+                }
+                XCTAssertEqual(opened, [item.id], "rows \(rowPitch) pt apart")
+            }
+        }
+    }
+
+    func testATapBesideAMarkOpensTheNearestProblem() throws {
+        let placed = place(Sheet.problems(), in: Sheet.photo)
+        func opened(_ x: CGFloat, _ y: CGFloat) -> Int? {
+            MarkLayout.problem(at: CGPoint(x: x, y: y), among: placed)
+        }
+        let (above, below) = (placed[10], placed[15])
+        XCTAssertEqual(opened(above.answer.midX, above.answer.midY), above.id)
+        let middle = (above.mark.maxY + below.mark.minY) / 2
+        XCTAssertEqual(opened(above.mark.midX, middle - 1), above.id)
+        XCTAssertEqual(opened(below.mark.midX, middle + 1), below.id)
+        // A label belongs to its problem up to its far end, which is nearer to the next answer.
+        let label = try XCTUnwrap(above.label)
+        XCTAssertEqual(opened(label.rect.maxX - 1, label.rect.midY), above.id)
+    }
+
+    func testATapOnEmptyPaperOpensNothing() {
+        let placed = place(Sheet.problems(), in: Sheet.photo)
+        let first = placed[0]
+        func opened(above distance: CGFloat) -> Int? {
+            MarkLayout.problem(
+                at: CGPoint(x: first.mark.midX, y: first.mark.midY - distance), among: placed)
+        }
+        // Without neighbors a finger has the usual 44 pt.
+        XCTAssertEqual(opened(above: 22), first.id)
+        XCTAssertNil(opened(above: 23))
+        XCTAssertNil(MarkLayout.problem(at: CGPoint(x: 200, y: 450), among: placed))
+        XCTAssertNil(MarkLayout.problem(at: .zero, among: []))
+    }
+
+    func testOfTwoOverlappingMarksTheTopOneOpens() {
+        // Much smaller than any phone shows it: marks keep their size and overlap.
+        let placed = place(
+            Sheet.problems(), in: Sheet.photo.applying(CGAffineTransform(scaleX: 0.5, y: 0.5)))
+        let (under, top) = (placed[0].mark, placed[5].mark)
+        XCTAssertLessThan(top.minY, under.maxY)
+        XCTAssertEqual(
+            MarkLayout.problem(at: CGPoint(x: top.midX, y: top.minY + 1), among: placed), 6)
+        XCTAssertEqual(
+            MarkLayout.problem(at: CGPoint(x: under.midX, y: under.minY + 1), among: placed), 1)
+    }
+
+    func testLabelsCoverNothingAtAnyZoom() {
+        // Everything located; a few neighbors missing; most rows; the whole fourth column.
+        let fourthColumn = Set(stride(from: 4, through: 50, by: 5))
+        for unlocated in [[], [2, 14, 25, 33], Set(3...40), fourthColumn] {
+            let problems = Sheet.problems(unlocated: unlocated)
+            for zoom in [0.8, 1, 1.5, 2, 3, 6] {
+                let imageRect = MarkLayout.zoomed(
+                    Sheet.photo, scale: zoom, offset: CGSize(width: 7, height: -11),
+                    in: Sheet.photo.size)
+                let placed = place(problems, in: imageRect)
+                for item in placed {
+                    guard let label = item.label?.rect else { continue }
+                    let context = "label of \(item.id) at \(zoom)x, without \(unlocated.sorted())"
+                    XCTAssertLessThanOrEqual(label.maxX, imageRect.maxX, context)
+                    for other in placed {
+                        XCTAssertFalse(label.intersects(other.mark), "\(context): mark \(other.id)")
+                    }
+                    // The unlocated ones are on the paper too.
+                    for number in 1...50 {
+                        for rect in [Sheet.written(number), Sheet.printed(number)] {
+                            XCTAssertFalse(
+                                label.intersects(Sheet.shown(rect, in: imageRect)),
+                                "\(context): \(number)")
+                        }
+                    }
+                }
+                // Zooming makes room for all of them.
+                if zoom >= 2 { XCTAssertTrue(placed.allSatisfy { $0.label != nil }, "\(zoom)") }
+            }
+        }
+    }
+
+    /// Children line up the digits of a column sum, so its answer ends at the right of the box.
+    func testLabelsStayOffTheSignOfTheNextSumWhenAnswersAreAtTheRight() {
+        // Only the longest sheets are shrunk to fit the page, so shorter ones have wider boxes.
+        for (count, boxWidth) in [(50, 0.387), (20, 0.452), (10, 0.452)] {
+            let boxHalf = CGFloat(boxWidth / 2 * 71.6)
+            let problems = (1...count).map { number in
+                let center = Sheet.center(number)
+                let width = CGFloat(Sheet.answer(number).width)
+                let rect = CGRect(
+                    x: center.x + boxHalf - 1 - width, y: center.y - 3.6, width: width, height: 7.2)
+                return GradedProblem(
+                    number: number, kidAnswer: "0", correctAnswer: Sheet.answer(number).text,
+                    mark: .wrong,
+                    box: Box(
+                        x0: rect.minX / 390, y0: rect.minY / 505, x1: rect.maxX / 390,
+                        y1: rect.maxY / 505))
+            }
+            for zoom in [0.8, 1, 1.25, 1.5, 2, 3] {
+                let context = "\(count) problems at \(zoom)x"
+                let imageRect = Sheet.photo.applying(CGAffineTransform(scaleX: zoom, y: zoom))
+                let placed = place(problems, in: imageRect)
+                XCTAssertTrue(placed.contains { $0.label != nil }, context)
+                for item in placed where item.id % 5 != 0 {
+                    // The + or - is at the left edge of the box; its height varies with the row.
+                    let sign = Sheet.shown(
+                        CGRect(
+                            x: Sheet.center(item.id + 1).x - boxHalf, y: 0, width: 5, height: 505),
+                        in: imageRect)
+                    if let label = item.label {
+                        XCTAssertLessThanOrEqual(
+                            label.rect.maxX, sign.minX, "\(item.id) of \(context)")
+                    }
                 }
             }
         }
     }
 
-    func testLabelIsInTheGutterUnderItsMark() {
-        let box = answer(column: 1, row: 0)
-        let row = [answer(column: 0, row: 0), box, answer(column: 2, row: 0)]
-        let center = 45 + 70.0
-
-        let short = MarkLayout.labelRect(
-            box, labelSize: CGSize(width: 16, height: 12), others: row, in: phone)
-        let size = MarkLayout.markSize(box, in: phone)
-        let mark = MarkLayout.markCenter(box, in: phone, markSize: size)
-        XCTAssertEqual(short.midX, mark.x, accuracy: 0.001)
-        XCTAssertEqual(short.minY, mark.y + size / 2, accuracy: 0.001)
-        XCTAssertEqual(short.width, 16, accuracy: 0.001)
-
-        let long = MarkLayout.labelRect(
-            box, labelSize: CGSize(width: 60, height: 12), others: row, in: phone)
-        XCTAssertEqual(long.minX, center + 70 * 0.22, accuracy: 0.001)
-        XCTAssertEqual(long.maxX, center + 70 * 0.78, accuracy: 0.001)
+    func testASheetThatIsNotUprightHasNoLabels() {
+        // Where a point of the sheet is after a quarter turn either way, or half a turn.
+        let turns: [(Double, Double) -> (Double, Double)] = [
+            { (1 - $1, $0) }, { ($1, 1 - $0) }, { (1 - $0, 1 - $1) },
+        ]
+        for turn in turns {
+            let problems = Sheet.problems().map { problem in
+                let box = problem.box!
+                let (a, b) = (turn(box.x0, box.y0), turn(box.x1, box.y1))
+                return GradedProblem(
+                    number: problem.number, kidAnswer: "0", correctAnswer: "7", mark: .wrong,
+                    box: Box(
+                        x0: min(a.0, b.0), y0: min(a.1, b.1), x1: max(a.0, b.0), y1: max(a.1, b.1)))
+            }
+            XCTAssertTrue(place(problems, in: Sheet.photo).allSatisfy { $0.label == nil })
+            // Without two answers side by side there is no telling which way the rows run.
+            let apart = problems.filter { [5, 7, 14].contains($0.number) }
+            XCTAssertTrue(place(apart, in: Sheet.photo).allSatisfy { $0.label == nil })
+        }
     }
 
-    func testLabelStopsAtLongWritingInTheNextColumn() {
-        let next = answer(column: 1, row: 0, width: 60)
-        let label = MarkLayout.labelRect(
-            answer(column: 0, row: 0), labelSize: CGSize(width: 60, height: 12), others: [next],
-            in: phone)
+    func testLabelIsBesideItsMarkInTheLargestTextThatFits() throws {
+        let placed = place(Sheet.problems(), in: Sheet.photo)
+        for item in placed {
+            guard let label = item.label else { continue }
+            XCTAssertEqual(label.rect.minX, item.mark.maxX + 1, accuracy: 0.001)
+            XCTAssertEqual(label.rect.midY, item.mark.midY, accuracy: 0.001)
+            XCTAssertLessThanOrEqual(label.rect.height, item.mark.height)
+        }
+        // In the first column, from the shortest answer to the longest.
+        XCTAssertEqual(placed[0].label?.text, "7")
+        XCTAssertEqual(placed[0].label?.font.pointSize, 10)
+        XCTAssertEqual(placed[10].label?.text, "150")
+        XCTAssertEqual(placed[10].label?.font.pointSize, 10)
+        XCTAssertEqual(placed[15].problem.correctAnswer, "11:15")
+        XCTAssertEqual(placed[15].label?.font.pointSize, 8)
+        XCTAssertEqual(placed[20].problem.correctAnswer, "16962")
+        XCTAssertNil(placed[20].label)
+        // The last column has the room to the photo's edge.
+        XCTAssertEqual(placed[4].problem.correctAnswer, "16962")
+        XCTAssertNil(placed[4].label)
+        XCTAssertEqual(placed[14].label?.text, "5/8")
+    }
+
+    func testLabelStopsAtLongWritingInTheNextColumn() throws {
+        var problems = Sheet.problems()
+        let next = Sheet.center(2)
+        problems[1] = GradedProblem(
+            number: 2, kidAnswer: "0", correctAnswer: "5/8", mark: .right,
+            box: Box(
+                x0: (next.x - 40) / 390, y0: (next.y - 4) / 505, x1: (next.x + 40) / 390,
+                y1: (next.y + 4) / 505))
+        for (zoom, fits) in [(1.0, false), (4, true)] {
+            let placed = place(
+                problems, in: Sheet.photo.applying(CGAffineTransform(scaleX: zoom, y: zoom)))
+            XCTAssertEqual(placed[0].label != nil, fits)
+            if let label = placed[0].label {
+                XCTAssertLessThanOrEqual(label.rect.maxX, placed[1].answer.minX)
+            }
+        }
+    }
+
+    func testOnlyAWrongAnswerWithAKeyHasALabel() {
+        let sheet = Sheet.problems()
+        func label(_ mark: Mark, _ correct: String) -> AnswerLabel? {
+            var problems = sheet
+            problems[0] = GradedProblem(
+                number: 1, kidAnswer: "0", correctAnswer: correct, mark: mark, box: sheet[0].box)
+            return place(problems, in: Sheet.photo)[0].label
+        }
+        XCTAssertNotNil(label(.wrong, "7"))
+        XCTAssertNil(label(.wrong, ""))
+        XCTAssertNil(label(.right, "7"))
+        XCTAssertNil(label(.check, "7"))
+    }
+
+    // MARK: Columns
+
+    /// Columns 0.18 apart that lean with the photo: `lean` is how far they move from top to bottom.
+    private func leaning(
+        _ lean: [Double], unlocated: Set<Int> = [], halfWidth: Double = 0.02
+    ) -> SheetColumns {
+        SheetColumns(
+            (1...50).map { number in
+                let (column, y) = ((number - 1) % 5, 0.1 + 0.08 * Double((number - 1) / 5))
+                let x = 0.14 + 0.18 * Double(column) + lean[column] * y
+                return GradedProblem(
+                    number: number, kidAnswer: "0", correctAnswer: "1", mark: .wrong,
+                    box: unlocated.contains(number)
+                        ? nil
+                        : Box(x0: x - halfWidth, y0: y - 0.01, x1: x + halfWidth, y1: y + 0.01))
+            })
+    }
+
+    func testGutterFollowsATiltedPhoto() throws {
+        // Fanning out toward the bottom, as when the phone is held at an angle.
+        let columns = leaning([-0.06, -0.03, 0, 0.03, 0.06])
+        for y in [0.1, 0.5, 0.82] {
+            let end = try XCTUnwrap(columns.gutterEnd(after: 12, at: y))
+            let (own, next) = (0.14 + 0.18 - 0.03 * y, 0.14 + 0.36)
+            XCTAssertEqual(end, next + 0.02 - 0.4 * (next - own), accuracy: 0.0001)
+        }
+        XCTAssertEqual(columns.gutterEnd(after: 50, at: 0.5), 1)
+    }
+
+    func testALoneAnswerTakesItsLeanFromTheOtherColumns() throws {
+        // All that was located in the fourth column is its last answer.
+        let others = Set(stride(from: 4, to: 49, by: 5))
+        let lean = [0.1, 0.1, 0.1, 0.1, 0.1]
+        let (all, some) = (leaning(lean), leaning(lean, unlocated: others))
+        for y in [0.1, 0.5, 0.82] {
+            XCTAssertEqual(
+                try XCTUnwrap(some.gutterEnd(after: 3, at: y)),
+                try XCTUnwrap(all.gutterEnd(after: 3, at: y)), accuracy: 0.0001)
+        }
+    }
+
+    func testGutterIsKnownBesideUnlocatedAnswers() throws {
+        let level = [0.0, 0, 0, 0, 0]
+        let all = try XCTUnwrap(leaning(level).gutterEnd(after: 13, at: 0.3))
+        let secondColumn = Set(stride(from: 2, through: 50, by: 5))
+        let lastColumns = Set((1...50).filter { ($0 - 1) % 5 > 2 })
+        for unlocated in [[14], secondColumn, lastColumns] {
+            let columns = leaning(level, unlocated: unlocated)
+            XCTAssertEqual(
+                try XCTUnwrap(columns.gutterEnd(after: 13, at: 0.3)), all, accuracy: 0.0001)
+        }
+        // Wide answers in the middle of their boxes: the print starts 20% left of the center.
         XCTAssertEqual(
-            label.maxX, MarkLayout.answerRect(next, in: phone).minX, accuracy: 0.001)
+            try XCTUnwrap(leaning(level, halfWidth: 0.04).gutterEnd(after: 13, at: 0.3)),
+            0.14 + 0.54 - 0.2 * 0.18, accuracy: 0.0001)
+        // One column alone says nothing about the next.
+        XCTAssertNil(
+            leaning(level, unlocated: Set((1...50).filter { ($0 - 1) % 5 != 2 }))
+                .gutterEnd(after: 13, at: 0.3))
     }
 }
