@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# Archive, export, check and upload MathTutor Grader to TestFlight from this Mac.
+#
+# Local port of the OmniCoach TestFlight pipeline, trimmed for a plain SwiftUI app.
+# Runs only on a developer Mac, never in GitHub Actions: this repository is public.
+#
+# Credentials (an App Store Connect API key) come from the environment:
+#   ASC_KEY_ID      key ID; optional if ~/.appstoreconnect/private_keys holds exactly one AuthKey_<ID>.p8
+#   ASC_ISSUER_ID   issuer ID; or put it on one line in ~/.appstoreconnect/issuer_id
+#   ASC_KEY_PATH    path to the .p8; default ~/.appstoreconnect/private_keys/AuthKey_<ASC_KEY_ID>.p8
+# Options:
+#   BUILD_NUMBER    CFBundleVersion; default the UTC time as YYYYMMDD.HHMM, which always goes up
+#   SKIP_UPLOAD=1   stop after the signed IPA passes its checks
+#
+# The script never prints the key, key ID or issuer ID, and always deletes its work folder
+# (key copy, archive, IPA, derived data).
+set -euo pipefail
+umask 077
+
+TEAM_ID=MN3X4YXNG7
+BUNDLE_ID=com.mackuntu.mathtutor.grader
+SCHEME=MathTutorGrader
+IOS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+KEYS_DIR="$HOME/.appstoreconnect/private_keys"
+
+die() { echo "error: $*" >&2; exit 1; }
+step() { echo "==> $*"; }
+
+# --- Credentials -------------------------------------------------------------
+if [ -z "${ASC_KEY_ID:-}" ]; then
+  shopt -s nullglob
+  keys=("$KEYS_DIR"/AuthKey_*.p8)
+  shopt -u nullglob
+  [ "${#keys[@]}" -eq 1 ] || die "ASC_KEY_ID is not set, and $KEYS_DIR does not hold exactly one AuthKey_<ID>.p8 (found ${#keys[@]}). See ios/README.md, \"Release to TestFlight\"."
+  ASC_KEY_ID="$(basename "${keys[0]}" .p8)"
+  ASC_KEY_ID="${ASC_KEY_ID#AuthKey_}"
+fi
+if [ -z "${ASC_ISSUER_ID:-}" ] && [ -f "$HOME/.appstoreconnect/issuer_id" ]; then
+  ASC_ISSUER_ID="$(tr -d '[:space:]' < "$HOME/.appstoreconnect/issuer_id")"
+fi
+[ -n "${ASC_ISSUER_ID:-}" ] || die "ASC_ISSUER_ID is not set and ~/.appstoreconnect/issuer_id is missing. See ios/README.md, \"Release to TestFlight\"."
+[[ "$ASC_KEY_ID" =~ ^[A-Z0-9]{8,12}$ ]] || die "ASC_KEY_ID does not look like an App Store Connect key ID (value not shown)."
+[[ "$ASC_ISSUER_ID" =~ ^[0-9a-fA-F-]{36}$ ]] || die "ASC_ISSUER_ID does not look like an issuer UUID (value not shown)."
+ASC_KEY_PATH="${ASC_KEY_PATH:-$KEYS_DIR/AuthKey_$ASC_KEY_ID.p8}"
+[ -f "$ASC_KEY_PATH" ] || die "API key file not found (ASC_KEY_PATH or $KEYS_DIR/AuthKey_<ASC_KEY_ID>.p8)."
+grep -q 'BEGIN PRIVATE KEY' "$ASC_KEY_PATH" || die "API key file is not a .p8 private key."
+
+# Hide the IDs in anything Apple's tools print.
+redact() { sed -e "s/$ASC_KEY_ID/<key-id>/g" -e "s/$ASC_ISSUER_ID/<issuer-id>/g"; }
+
+# --- Preflight ---------------------------------------------------------------
+BUILD_NUMBER="${BUILD_NUMBER:-$(date -u +%Y%m%d.%H%M)}"
+[[ "$BUILD_NUMBER" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || die "BUILD_NUMBER must be one to three dot-separated integers, got '$BUILD_NUMBER'."
+if pgrep -qx xcodebuild; then
+  die "another xcodebuild is running; wait for it (it may be another app's signing job) and retry."
+fi
+VERSION="$(xcodebuild -project "$IOS_DIR/$SCHEME.xcodeproj" -scheme "$SCHEME" -configuration Release \
+  -showBuildSettings 2>/dev/null | awk -F' = ' '/ MARKETING_VERSION = /{print $2; exit}')"
+[ -n "$VERSION" ] || die "could not read MARKETING_VERSION from the project."
+
+# --- Private work folder, always deleted -------------------------------------
+WORK="$(mktemp -d "${TMPDIR:-/tmp}"/mathtutor-testflight.XXXXXX)"
+cleanup() { rm -rf "$WORK"; }
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+mkdir "$WORK/private_keys"
+cp "$ASC_KEY_PATH" "$WORK/private_keys/AuthKey_$ASC_KEY_ID.p8"
+chmod 600 "$WORK/private_keys/AuthKey_$ASC_KEY_ID.p8"
+AUTH=(-allowProvisioningUpdates
+      -authenticationKeyPath "$WORK/private_keys/AuthKey_$ASC_KEY_ID.p8"
+      -authenticationKeyID "$ASC_KEY_ID"
+      -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+
+# --- Archive -----------------------------------------------------------------
+step "Archive $BUNDLE_ID $VERSION ($BUILD_NUMBER)"
+xcodebuild -project "$IOS_DIR/$SCHEME.xcodeproj" -scheme "$SCHEME" \
+  -configuration Release -destination 'generic/platform=iOS' \
+  -archivePath "$WORK/$SCHEME.xcarchive" -derivedDataPath "$WORK/DerivedData" \
+  -resultBundlePath "$WORK/archive.xcresult" \
+  "${AUTH[@]}" DEVELOPMENT_TEAM="$TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+  archive > "$WORK/archive.log" 2>&1 || { redact < "$WORK/archive.log" | tail -40 >&2; die "archive failed."; }
+
+INFO="$WORK/$SCHEME.xcarchive/Products/Applications/$SCHEME.app/Info.plist"
+[ "$(plutil -extract CFBundleIdentifier raw "$INFO")" = "$BUNDLE_ID" ] || die "archived bundle ID is not $BUNDLE_ID."
+[ "$(plutil -extract CFBundleVersion raw "$INFO")" = "$BUILD_NUMBER" ] || die "archived build number is not $BUILD_NUMBER."
+
+# --- Export ------------------------------------------------------------------
+step "Export signed IPA (app-store-connect)"
+xcodebuild -exportArchive -archivePath "$WORK/$SCHEME.xcarchive" \
+  -exportOptionsPlist "$IOS_DIR/ExportOptions.plist" -exportPath "$WORK/export" \
+  "${AUTH[@]}" > "$WORK/export.log" 2>&1 || { redact < "$WORK/export.log" | tail -40 >&2; die "export failed."; }
+
+shopt -s nullglob
+ipas=("$WORK"/export/*.ipa)
+shopt -u nullglob
+[ "${#ipas[@]}" -eq 1 ] || die "expected exactly one exported IPA, found ${#ipas[@]}."
+IPA="${ipas[0]}"
+
+# --- Check the signer --------------------------------------------------------
+step "Check signer"
+mkdir "$WORK/ipa"
+ditto -x -k "$IPA" "$WORK/ipa"
+APP="$WORK/ipa/Payload/$SCHEME.app"
+[ -d "$APP" ] || die "IPA does not contain Payload/$SCHEME.app."
+codesign --verify --strict --deep "$APP" || die "codesign verification failed."
+SIGNATURE="$(codesign -d --verbose=2 "$APP" 2>&1)"
+AUTHORITY="$(sed -n 's/^Authority=//p' <<< "$SIGNATURE" | head -1)"
+SIGNED_TEAM="$(sed -n 's/^TeamIdentifier=//p' <<< "$SIGNATURE")"
+case "$AUTHORITY" in
+  "Apple Distribution"*|"iPhone Distribution"*|"iOS Distribution"*|"Cloud Managed Apple Distribution"*) ;;
+  *) die "IPA is signed by '$AUTHORITY', not a distribution certificate." ;;
+esac
+[ "$SIGNED_TEAM" = "$TEAM_ID" ] || die "IPA is signed for team '$SIGNED_TEAM', not $TEAM_ID."
+security cms -D -i "$APP/embedded.mobileprovision" -o "$WORK/profile.plist" 2>/dev/null \
+  || die "could not read the embedded provisioning profile."
+plutil -extract ProvisionedDevices raw "$WORK/profile.plist" >/dev/null 2>&1 \
+  && die "embedded profile lists devices: not an App Store profile."
+[ "$(plutil -extract Entitlements.get-task-allow raw "$WORK/profile.plist" 2>/dev/null || echo false)" = false ] \
+  || die "embedded profile allows debugging: not an App Store profile."
+echo "signed by: $AUTHORITY (team $SIGNED_TEAM), profile: $(plutil -extract Name raw "$WORK/profile.plist")"
+
+if [ "${SKIP_UPLOAD:-}" = 1 ]; then
+  step "SKIP_UPLOAD=1: signed IPA checked, not uploaded"
+  exit 0
+fi
+
+# --- Upload ------------------------------------------------------------------
+step "Upload to App Store Connect"
+API_PRIVATE_KEYS_DIR="$WORK/private_keys" xcrun altool --upload-app -f "$IPA" -t ios \
+  --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" 2>&1 | redact || die "upload failed."
+step "Uploaded $BUNDLE_ID $VERSION ($BUILD_NUMBER). Processing takes 5 to 30 minutes; then it appears in TestFlight."
