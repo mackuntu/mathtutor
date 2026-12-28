@@ -1,29 +1,113 @@
 {% extends "base.html" %}
 {% block title %}Devices - MathTutor{% endblock %}
+{% block extra_css %}
+<style>
+    .pairing-card {
+        border: 1px solid #dee2e6;
+        border-radius: 0.75rem;
+        padding: 1.25rem 1.5rem;
+        background: #fff;
+    }
+    .pairing-qr {
+        flex: 0 0 auto;
+        background: #fff;
+        padding: 0.5rem;
+        border-radius: 0.5rem;
+    }
+    .pairing-qr svg {
+        width: 196px;
+        height: 196px;
+        display: block;
+        background: #fff;
+    }
+    .pairing-wait {
+        font-variant-numeric: tabular-nums;
+    }
+    .pairing-open-app-mobile { display: none; }
+    @media (max-width: 767.98px) {
+        .pairing-layout { flex-direction: column; align-items: center; }
+        .pairing-layout > .flex-grow-1 { width: 100%; }
+        .pairing-open-app-desktop { display: none; }
+        .pairing-open-app-mobile { display: block; }
+    }
+</style>
+{% endblock %}
 {% block content %}
 <div class="container mt-4">
     <h1>Devices</h1>
-    <p class="text-muted">Tokens let a device such as a Raspberry Pi or the grading app call the MathTutor API as you.</p>
+    <p class="text-muted">Connect the Grader iPhone app, or a Raspberry Pi, so it can use MathTutor as you.</p>
 
     {% if error %}
     <div class="alert alert-danger">{{ error }}</div>
     {% endif %}
 
-    {% if new_token %}
-    <div class="alert alert-success">
-        <p class="mb-1">Token for <strong>{{ new_token_name }}</strong>. Copy it now; it will not be shown again.</p>
-        <code id="new-token" class="user-select-all">{{ new_token }}</code>
+    {% if pairing %}
+    <div id="pairing-card" class="pairing-card mb-4"
+         data-pairing-id="{{ pairing.id }}"
+         data-expires-at="{{ pairing.expires_at }}"
+         data-status-url="{{ url_for('settings.pair_status', pairing_id=pairing.id) }}">
+        <div id="pairing-waiting" class="d-flex gap-4 pairing-layout">
+            <div class="pairing-qr" aria-hidden="true">{{ pairing.qr_svg | safe }}</div>
+            <div class="flex-grow-1">
+                <h2 class="h5 mb-2">Scan with Grader on your iPhone</h2>
+                <p class="mb-2">Open <strong>Grader</strong>, tap <strong>Scan QR code</strong>, and point it here.</p>
+                <p class="pairing-wait text-muted mb-2">
+                    <span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+                    Waiting for scan… · expires in <span id="pairing-countdown">5:00</span>
+                </p>
+                <p class="mb-2 pairing-open-app-desktop">
+                    On this iPhone? <a href="{{ pairing.link }}">Open in Grader app →</a>
+                </p>
+                <p class="mb-2 pairing-open-app-mobile">
+                    <a class="btn btn-outline-primary w-100" href="{{ pairing.link }}">Open in Grader app</a>
+                </p>
+                <form method="post" action="{{ url_for('settings.pair_cancel', pairing_id=pairing.id) }}" class="mb-0">
+                    <button type="submit" class="btn btn-link px-0">Cancel</button>
+                </form>
+            </div>
+        </div>
+        <div id="pairing-connected" class="d-none">
+            <p class="mb-0 text-success fs-5">
+                <i class="bi bi-check-circle-fill me-1"></i>
+                Connected · <span id="pairing-device-name">iPhone</span>
+            </p>
+        </div>
+        <div id="pairing-expired" class="d-none">
+            <p class="mb-2">This code expired.</p>
+            <form method="post" action="{{ url_for('settings.pair_device') }}">
+                <button type="submit" class="btn btn-primary">Show a new QR code</button>
+            </form>
+        </div>
+    </div>
+    {% else %}
+    <div class="pairing-card mb-4">
+        <p class="mb-3">Connect the Grader app on your iPhone.</p>
+        <form method="post" action="{{ url_for('settings.pair_device') }}">
+            <button type="submit" class="btn btn-primary">Pair iPhone</button>
+        </form>
     </div>
     {% endif %}
 
-    <form method="post" action="{{ url_for('settings.create_device') }}" class="row g-2 mb-4">
-        <div class="col-sm-6">
-            <input type="text" name="name" class="form-control" placeholder="Device name" maxlength="{{ max_name_length }}" required>
+    <details class="mb-4"{% if new_token or error %} open{% endif %}>
+        <summary class="fw-semibold">Manual setup</summary>
+        <p class="text-muted small mt-2 mb-3">For a Raspberry Pi or to paste a token by hand: name the device and create a token.</p>
+
+        {% if new_token %}
+        <div class="alert alert-success">
+            <p class="mb-1">Token for <strong>{{ new_token_name }}</strong>. Copy it now; it will not be shown again.</p>
+            <code id="new-token" class="user-select-all">{{ new_token }}</code>
         </div>
-        <div class="col-auto">
-            <button type="submit" class="btn btn-primary">Create token</button>
-        </div>
-    </form>
+        {% endif %}
+
+        <form method="post" action="{{ url_for('settings.create_device') }}" class="row g-2 mb-2">
+            <div class="col-sm-6">
+                <input type="text" name="name" class="form-control" placeholder="Device name" maxlength="{{ max_name_length }}" required>
+            </div>
+            <div class="col-auto">
+                <button type="submit" class="btn btn-primary">Create token</button>
+            </div>
+        </form>
+    </details>
 
     <table class="table">
         <thead><tr><th>Name</th><th>Created</th><th>Last used</th><th>Status</th><th></th></tr></thead>
@@ -48,4 +132,88 @@
         </tbody>
     </table>
 </div>
+{% endblock %}
+{% block extra_js %}
+{% if pairing %}
+<script>
+(function () {
+    var card = document.getElementById("pairing-card");
+    if (!card) return;
+    var expiresAt = parseInt(card.getAttribute("data-expires-at"), 10);
+    var statusUrl = card.getAttribute("data-status-url");
+    var countdown = document.getElementById("pairing-countdown");
+    var waiting = document.getElementById("pairing-waiting");
+    var connected = document.getElementById("pairing-connected");
+    var expired = document.getElementById("pairing-expired");
+    var deviceName = document.getElementById("pairing-device-name");
+    var stopped = false;
+
+    function remaining() {
+        return Math.max(0, expiresAt - Math.floor(Date.now() / 1000));
+    }
+
+    function format(seconds) {
+        var m = Math.floor(seconds / 60);
+        var s = seconds % 60;
+        return m + ":" + String(s).padStart(2, "0");
+    }
+
+    function show(which) {
+        waiting.classList.add("d-none");
+        connected.classList.add("d-none");
+        expired.classList.add("d-none");
+        which.classList.remove("d-none");
+    }
+
+    function tick() {
+        if (stopped) return;
+        var left = remaining();
+        countdown.textContent = format(left);
+        if (left <= 0) {
+            stopped = true;
+            show(expired);
+        }
+    }
+
+    async function poll() {
+        if (stopped) return;
+        try {
+            var response = await fetch(statusUrl, { credentials: "same-origin", cache: "no-store" });
+            if (!response.ok) return;
+            var body = await response.json();
+            if (body.state === "connected") {
+                stopped = true;
+                deviceName.textContent = body.device_name || "iPhone";
+                show(connected);
+                refreshTable();
+            } else if (body.state === "expired") {
+                stopped = true;
+                show(expired);
+            }
+        } catch (err) {
+            /* keep polling; a blip should not hide a still-live QR */
+        }
+    }
+
+    async function refreshTable() {
+        try {
+            var response = await fetch("{{ url_for('settings.devices') }}", {
+                credentials: "same-origin", cache: "no-store"
+            });
+            if (!response.ok) return;
+            var html = await response.text();
+            var doc = new DOMParser().parseFromString(html, "text/html");
+            var next = doc.querySelector("table.table");
+            var current = document.querySelector("table.table");
+            if (next && current) current.replaceWith(next);
+        } catch (err) { /* the success line is enough if the list cannot refresh */ }
+    }
+
+    tick();
+    setInterval(tick, 1000);
+    poll();
+    setInterval(poll, 2000);
+})();
+</script>
+{% endif %}
 {% endblock %}

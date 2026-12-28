@@ -303,3 +303,58 @@ class PostgresRepository:
             (now, id),
         )
         return cursor.rowcount > 0
+
+    def get_device_token(self, id: str) -> Optional[dict]:
+        """One token by id, without the hash; None if unknown."""
+        return _one(
+            "SELECT id, name, created_at, last_used_at, revoked_at "
+            "FROM device_tokens WHERE id = %s",
+            (id,),
+        )
+
+    # Device pairing codes (hashed, single-use, short-lived)
+    def create_pairing_code(
+        self, id: str, code_hash: str, created_at: int, expires_at: int
+    ) -> None:
+        get_conn().execute(
+            "INSERT INTO device_pairing_codes "
+            "(id, code_hash, created_at, expires_at) VALUES (%s, %s, %s, %s)",
+            (id, code_hash, created_at, expires_at),
+        )
+
+    def delete_unclaimed_pairing_codes(self) -> int:
+        """Drop every unclaimed pairing code so only one QR can be live."""
+        cursor = get_conn().execute(
+            "DELETE FROM device_pairing_codes WHERE claimed_at IS NULL"
+        )
+        return cursor.rowcount
+
+    def get_pairing_code(self, id: str) -> Optional[dict]:
+        return _one("SELECT * FROM device_pairing_codes WHERE id = %s", (id,))
+
+    def claim_pairing_code(self, code_hash: str, now: int) -> Optional[dict]:
+        """Mark a code claimed only if it is unused and unexpired.
+
+        The UPDATE is the single-use lock: a second claim of the same hash
+        matches no row.
+        """
+        return _one(
+            "UPDATE device_pairing_codes SET claimed_at = %s "
+            "WHERE code_hash = %s AND claimed_at IS NULL AND expires_at > %s "
+            "RETURNING *",
+            (now, code_hash, now),
+        )
+
+    def set_pairing_device_token(self, pairing_id: str, token_id: str) -> None:
+        get_conn().execute(
+            "UPDATE device_pairing_codes SET device_token_id = %s WHERE id = %s",
+            (token_id, pairing_id),
+        )
+
+    def delete_pairing_code(self, id: str) -> bool:
+        """Delete an unclaimed pairing code; False if it is missing or claimed."""
+        cursor = get_conn().execute(
+            "DELETE FROM device_pairing_codes WHERE id = %s AND claimed_at IS NULL",
+            (id,),
+        )
+        return cursor.rowcount > 0

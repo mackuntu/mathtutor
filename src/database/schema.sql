@@ -21,3 +21,7 @@ ALTER TABLE worksheets ADD COLUMN IF NOT EXISTS grading JSONB;
 CREATE TABLE IF NOT EXISTS device_tokens (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
   created_at BIGINT NOT NULL, last_used_at BIGINT, revoked_at BIGINT);
+CREATE TABLE IF NOT EXISTS device_pairing_codes (
+  id TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE,
+  created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL,
+  claimed_at BIGINT, device_token_id TEXT);

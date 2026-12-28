@@ -9,6 +9,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 from .. import worksheet_service
 from ..grader import service as grader
 from ..database import PostgresRepository
+from ..device_pairing import claim_pairing
 from ..device_tokens import require_api_auth
 from .common import json_body
 
@@ -29,6 +30,25 @@ def _not_found():
 def ping():
     """Lets a client verify its credentials."""
     return jsonify({"ok": True})
+
+
+@bp.route("/devices/pair/claim", methods=["POST"])
+def claim_device_pair():
+    """Swap a short-lived pairing code for a normal device token.
+
+    The code is the credential: no session or bearer token. Invalid, expired,
+    and already-used codes all answer 410 so a scanner cannot probe which.
+    """
+    body = json_body()
+    if not isinstance(body, dict):
+        return jsonify({"error": "bad_request", "message": "Send a JSON object."}), 400
+    claimed = claim_pairing(body.get("code"), body.get("device_name"))
+    if claimed is None:
+        return jsonify({"error": "pairing_expired"}), 410
+    response = jsonify(claimed)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return response
 
 
 @bp.route("/children")

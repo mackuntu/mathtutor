@@ -72,7 +72,17 @@ request after a cold start. No manual migration step is needed.
 
 ## Device tokens (API clients)
 
-Log in, open `/settings/devices`, and create a token for each device. Verify a token:
+Log in and open `/settings/devices`.
+
+- **iPhone:** tap **Pair iPhone**, then scan the QR with Grader (or **Open in Grader app**
+  on the same phone). The QR holds a 5-minute single-use `pair_…` code, never the
+  long-lived token. The phone claims it at `POST /api/devices/pair/claim`.
+- **Raspberry Pi / fallback:** expand **Manual setup**, name the device, and create a token.
+
+`src/database/schema.sql` adds `device_pairing_codes` automatically on the next cold start
+(`CREATE TABLE IF NOT EXISTS`); no manual migration is required.
+
+Verify a token:
 
 ```bash
 curl -H "Authorization: Bearer <token>" https://mathtutor.mackuntu.com/api/ping

@@ -82,6 +82,8 @@ struct ErrorNotice: View {
     let text: String
     /// Without it the notice stays until the next try.
     var onDismiss: (() -> Void)?
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
     private let shape = RoundedRectangle(cornerRadius: 12)
 
     var body: some View {
@@ -90,6 +92,11 @@ struct ErrorNotice: View {
                 Text(text)
             } icon: {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+            if let actionTitle, let action {
+                Spacer(minLength: 8)
+                Button(actionTitle, action: action)
+                    .font(.callout.weight(.semibold))
             }
             if let onDismiss {
                 Spacer(minLength: 8)

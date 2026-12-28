@@ -16,6 +16,8 @@ final class GraderModel: ObservableObject {
         let message: String
         /// False until the Grade tab, which shows it, was in front.
         var seen = false
+        /// Token missing or rejected: offer Scan QR code instead of pasting a token.
+        var needsScan = false
     }
 
     @Published private(set) var phase: Phase = .idle
@@ -105,8 +107,14 @@ final class GraderModel: ObservableObject {
             phase = .picking(serial: serial)
             await loadRecent()
         } catch {
+            let needsScan = (error as? APIError) == .unauthorized
+                || (error as? APIError) == .notConfigured
             failure = Failure(
-                message: "Couldn't grade the photo. \(error.localizedDescription)")
+                message: needsScan
+                    ? (error as? APIError)?.localizedDescription
+                        ?? "Couldn't grade the photo."
+                    : "Couldn't grade the photo. \(error.localizedDescription)",
+                needsScan: needsScan)
             // A failed pick keeps the picker open for another try.
             phase = worksheetId == nil ? .idle : before
         }

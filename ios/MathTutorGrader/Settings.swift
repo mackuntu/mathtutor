@@ -83,6 +83,24 @@ final class AppSettings: ObservableObject {
         hasToken = !trimmed.isEmpty
     }
 
+    /// Save the server and token from a successful pairing, then refresh published state.
+    @discardableResult
+    func applyPairing(server: String, token: String) -> Bool {
+        guard setServerURL(server) else { return false }
+        setToken(token)
+        return hasToken && config != nil
+    }
+
+    /// Drop the local token. Revoking on the server stays on the web device list.
+    func disconnect() {
+        setToken("")
+    }
+
+    /// Host shown in Settings and the Connected pill, e.g. mathtutor.mackuntu.com.
+    var host: String {
+        Self.validURL(serverURL)?.host ?? serverURL
+    }
+
     var config: ServerConfig? {
         guard let url = Self.validURL(serverURL), let token = tokens.load(), !token.isEmpty
         else { return nil }
