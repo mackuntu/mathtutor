@@ -98,6 +98,7 @@ final class AnswerCropTests: XCTestCase {
 final class SettingsTests: XCTestCase {
     func testValidURL() {
         XCTAssertNotNil(AppSettings.validURL(" https://mathtutor.mackuntu.com "))
+        XCTAssertNotNil(AppSettings.validURL("https://mathtutor.mackuntu.com/"))
         XCTAssertNotNil(AppSettings.validURL("http://192.168.1.5:8080"))
         XCTAssertNil(AppSettings.validURL("mathtutor.mackuntu.com"))
         XCTAssertNil(AppSettings.validURL("ftp://x.y"))
@@ -131,5 +132,51 @@ final class SettingsTests: XCTestCase {
         settings.setToken("")
         XCTAssertNil(settings.config)
         XCTAssertFalse(settings.hasToken)
+    }
+
+    func testApplyFormSavesTrimmedURLAndToken() {
+        let defaults = UserDefaults(suiteName: "test.\(UUID().uuidString)")!
+        let store = TokenStore(service: "test.\(UUID().uuidString)", account: "t")
+        defer { store.delete() }
+        let settings = AppSettings(defaults: defaults, tokens: store)
+
+        XCTAssertTrue(
+            settings.apply(
+                server: " https://mathtutor.mackuntu.com/\n", token: "  mt_abc \n"))
+        XCTAssertEqual(settings.serverURL, "https://mathtutor.mackuntu.com")
+        XCTAssertEqual(settings.config?.token, "mt_abc")
+        XCTAssertEqual(
+            settings.config?.baseURL.absoluteString, "https://mathtutor.mackuntu.com")
+        XCTAssertTrue(settings.hasToken)
+
+        // Closing Settings with an empty token field keeps the saved token.
+        XCTAssertTrue(settings.apply(server: settings.serverURL, token: ""))
+        XCTAssertEqual(settings.config?.token, "mt_abc")
+    }
+
+    func testApplyRejectsInvalidURLWithoutDroppingTheSavedToken() {
+        let defaults = UserDefaults(suiteName: "test.\(UUID().uuidString)")!
+        let store = TokenStore(service: "test.\(UUID().uuidString)", account: "t")
+        defer { store.delete() }
+        let settings = AppSettings(defaults: defaults, tokens: store)
+        XCTAssertTrue(settings.apply(server: AppSettings.defaultServer, token: "mt_abc"))
+
+        XCTAssertFalse(settings.apply(server: "not a url", token: "mt_other"))
+        XCTAssertEqual(settings.serverURL, AppSettings.defaultServer)
+        XCTAssertEqual(settings.config?.token, "mt_abc")
+    }
+
+    func testReloadedSettingsReadTheSavedURLAndToken() {
+        let suite = "test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let store = TokenStore(service: "test.\(UUID().uuidString)", account: "t")
+        defer { store.delete() }
+        let first = AppSettings(defaults: defaults, tokens: store)
+        XCTAssertTrue(first.apply(server: "https://mathtutor.mackuntu.com/", token: "mt_abc"))
+
+        let reloaded = AppSettings(defaults: defaults, tokens: store)
+        XCTAssertEqual(reloaded.serverURL, "https://mathtutor.mackuntu.com")
+        XCTAssertEqual(reloaded.config?.token, "mt_abc")
+        XCTAssertTrue(reloaded.hasToken)
     }
 }

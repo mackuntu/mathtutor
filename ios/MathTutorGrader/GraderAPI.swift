@@ -88,6 +88,14 @@ final class APIClient: GraderAPI {
 
     // MARK: - Plumbing
 
+    /// Join `base` and `path` without dropping the host or doubling a slash.
+    static func endpoint(_ base: URL, path: String) -> URL {
+        var root = base.absoluteString
+        while root.hasSuffix("/") { root.removeLast() }
+        let suffix = path.hasPrefix("/") ? String(path.dropFirst()) : path
+        return URL(string: root + "/" + suffix) ?? base.appendingPathComponent(path)
+    }
+
     private static func gradePath(_ worksheetId: String) -> String {
         "api/grade/\(worksheetId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? worksheetId)"
     }
@@ -117,7 +125,7 @@ final class APIClient: GraderAPI {
         guard let config = configProvider(), !config.token.isEmpty else {
             throw APIError.notConfigured
         }
-        var request = URLRequest(url: config.baseURL.appendingPathComponent(path))
+        var request = URLRequest(url: Self.endpoint(config.baseURL, path: path))
         request.httpMethod = method
         request.timeoutInterval = timeout
         request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")

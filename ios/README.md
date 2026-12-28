@@ -13,7 +13,8 @@ and `docs/superpowers/specs/2026-12-26-scores-and-corrections-design.md`.
    If the bundle id `com.mackuntu.mathtutor.grader` is taken, change it to one of yours.
 4. Plug in the iPhone (Developer Mode on), pick it as the run destination, press Run.
 5. In the app, Settings opens on first launch: paste the token, keep the server
-   `https://mathtutor.mackuntu.com`, tap **Save and test connection**.
+   `https://mathtutor.mackuntu.com`, tap **Save and test connection** or **Done**.
+   Both save the URL and token; **Done** also closes Settings.
 
 For TestFlight instead, see [Release to TestFlight](#release-to-testflight).
 
