@@ -58,6 +58,7 @@ Repository: `get_child_totals(parent_email) -> dict[str, ChildTotals]`, one quer
 - `GET /api/children`: each child gains `totals` (ChildTotals).
 - `GET /api/worksheets/recent?child_id=<id>&limit=<n>`: optional filter by child. A foreign child gives an empty list. Rows gain `child_id`, `right` (int, or null unless graded) and `has_marks` (bool: opens in the app).
 - `GET /api/grade/<worksheet_id>`: the stored GradeResult; 404 as for PATCH.
+- A value Postgres cannot store or compare, such as an id with a NUL, is 400 `bad_request` on every `/api` route.
 
 ### Swift
 

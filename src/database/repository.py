@@ -1,13 +1,14 @@
 """Postgres-backed repository for all MathTutor persistence."""
 
+from collections import defaultdict
 from contextlib import contextmanager
 from datetime import date
-from typing import Iterator, List, Optional, Tuple
+from typing import Dict, Iterator, List, Optional, Tuple
 
 from psycopg.types.json import Jsonb
 
 from .db import get_conn
-from .models import Child, Session, User, Worksheet
+from .models import Child, ChildTotals, Session, User, Worksheet
 
 
 def _one(query: str, params: tuple) -> Optional[dict]:
@@ -74,6 +75,39 @@ class PostgresRepository:
             (parent_email,),
         )
         return [Child.from_row(row) for row in rows]
+
+    def get_child_totals(self, parent_email: str) -> Dict[str, ChildTotals]:
+        """The running score of each of a parent's children, by child id.
+
+        Uses the same rules as ``Worksheet.score`` and ``needs_review``. Legacy
+        rows whose problems are not a JSON array cannot be counted: skipped.
+        Any other id gives zeros, such as a child added or deleted meanwhile.
+        """
+        rows = _all(
+            "SELECT c.id, "
+            "count(*) FILTER (WHERE w.completed) AS sheets, "
+            "COALESCE(sum(GREATEST(0, jsonb_array_length(w.problems) - "
+            "jsonb_array_length(w.incorrect_problems))) "
+            "FILTER (WHERE w.completed), 0) AS right, "
+            "COALESCE(sum(jsonb_array_length(w.problems)) "
+            "FILTER (WHERE w.completed), 0) AS problems, "
+            "count(*) FILTER (WHERE w.grading IS NOT NULL AND NOT w.completed) "
+            "AS needs_review "
+            "FROM children c LEFT JOIN worksheets w ON w.child_id = c.id "
+            "AND jsonb_typeof(w.problems) = 'array' "
+            "AND jsonb_typeof(w.incorrect_problems) = 'array' "
+            "WHERE c.parent_email = %s GROUP BY c.id",
+            (parent_email,),
+        )
+        totals = defaultdict(ChildTotals)
+        for row in rows:
+            totals[row["id"]] = ChildTotals(
+                sheets=row["sheets"],
+                right=row["right"],
+                problems=row["problems"],
+                needs_review=row["needs_review"],
+            )
+        return totals
 
     def create_child(self, child: Child) -> None:
         get_conn().execute(
@@ -174,14 +208,16 @@ class PostgresRepository:
         return [Worksheet.from_row(row) for row in rows]
 
     def get_recent_worksheets_for_parent(
-        self, parent_email: str, limit: int
+        self, parent_email: str, limit: int, child_id: Optional[str] = None
     ) -> List[Tuple[Worksheet, Child]]:
-        """A parent's newest worksheets across all children, with their child."""
+        """A parent's newest worksheets with their child, across all children or
+        only ``child_id``'s."""
         rows = _all(
             "SELECT w.*, row_to_json(c.*) AS child_row FROM worksheets w "
             "JOIN children c ON c.id = w.child_id WHERE c.parent_email = %s "
+            "AND (%s::text IS NULL OR c.id = %s) "
             "ORDER BY w.created_at DESC, w.id LIMIT %s",
-            (parent_email, limit),
+            (parent_email, child_id, child_id, limit),
         )
         return [
             (Worksheet.from_row(row), _child_from_json(row["child_row"]))

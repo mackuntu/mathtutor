@@ -89,7 +89,9 @@ def test_children_prints_name_and_id(monkeypatch, capsys):
             pass
 
         def children(self):
-            return [{"id": "abc", "name": "Philip", "age": 8, "grade": 3}]
+            # The site may send more than is used here, such as "totals".
+            child = {"id": "abc", "name": "Philip", "age": 8, "grade": 3}
+            return [{**child, "totals": {"sheets": 1, "percent": None}}]
 
     monkeypatch.setattr(main_mod, "SiteClient", FakeSiteClient)
 

@@ -1,6 +1,9 @@
 """JSON API routes for device clients (Raspberry Pi, iOS app)."""
 
+import logging
+
 from flask import Blueprint, g, jsonify, request
+from psycopg import DataError
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from .. import worksheet_service
@@ -8,6 +11,8 @@ from ..grader import service as grader
 from ..database import PostgresRepository
 from ..device_tokens import require_api_auth
 from .common import json_body
+
+logger = logging.getLogger(__name__)
 
 bp = Blueprint("api", __name__, url_prefix="/api")
 
@@ -30,11 +35,19 @@ def ping():
 @require_api_auth
 def list_children():
     """The owner's children, as the minimal fields a device needs."""
-    children = PostgresRepository().get_children_by_parent(g.user.email)
+    repository = PostgresRepository()
+    children = repository.get_children_by_parent(g.user.email)
+    totals = repository.get_child_totals(g.user.email)
     return jsonify(
         {
             "children": [
-                {"id": c.id, "name": c.name, "age": c.age, "grade": c.grade}
+                {
+                    "id": c.id,
+                    "name": c.name,
+                    "age": c.age,
+                    "grade": c.grade,
+                    "totals": totals[c.id].to_dict(),
+                }
                 for c in children
             ]
         }
@@ -65,20 +78,26 @@ def new_worksheet(child_id):
 @bp.route("/worksheets/recent")
 @require_api_auth
 def recent_worksheets():
-    """The owner's newest worksheets: the app's picker when a serial can't be used."""
+    """The owner's newest worksheets, or only ``child_id``'s: the app's picker when
+    a serial can't be used, and its list of a child's sheets."""
     limit = request.args.get("limit", RECENT_DEFAULT, type=int)
     limit = max(1, min(limit, RECENT_MAX))
-    rows = PostgresRepository().get_recent_worksheets_for_parent(g.user.email, limit)
+    rows = PostgresRepository().get_recent_worksheets_for_parent(
+        g.user.email, limit, request.args.get("child_id")
+    )
     return jsonify(
         {
             "worksheets": [
                 {
                     "id": worksheet.id,
                     "serial": worksheet.serial_number,
+                    "child_id": child.id,
                     "child_name": child.name,
                     "created_at": worksheet.created_at,
                     "problem_count": worksheet.problem_count,
                     "status": worksheet.grading_status,
+                    "right": worksheet.right_count if worksheet.completed else None,
+                    "has_marks": worksheet.grading is not None,
                 }
                 for worksheet, child in rows
             ]
@@ -89,6 +108,13 @@ def recent_worksheets():
 @bp.errorhandler(grader.GradeError)
 def _grade_error(error: grader.GradeError):
     return jsonify(error.body()), error.status
+
+
+@bp.errorhandler(DataError)
+def _bad_value(error: DataError):
+    """Postgres can't take a value from the request, such as an id with a NUL."""
+    logger.warning("Rejected a request value: %s", error)
+    return jsonify({"error": "bad_request", "message": "Invalid value."}), 400
 
 
 @bp.errorhandler(RequestEntityTooLarge)
@@ -109,6 +135,13 @@ def grade():
     worksheet_id = (request.form.get("worksheet_id") or "").strip() or None
     result = grader.grade_photo(photo.read(), g.user.email, worksheet_id)
     return jsonify(result)
+
+
+@bp.route("/grade/<worksheet_id>")
+@require_api_auth
+def stored_grade(worksheet_id):
+    """The saved result of a photo-graded worksheet, to review it again."""
+    return jsonify(grader.stored_result(worksheet_id, g.user.email))
 
 
 @bp.route("/grade/<worksheet_id>", methods=["PATCH"])

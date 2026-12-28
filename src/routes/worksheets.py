@@ -325,6 +325,7 @@ def past_worksheets(child_id):
         user=user,
         child=child,
         worksheets=worksheets,
+        totals=repository.get_child_totals(user.email)[child.id],
         past_scores=past_scores,
         past_dates=past_dates,
     )

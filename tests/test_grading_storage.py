@@ -143,8 +143,34 @@ def test_recent_worksheets_newest_first_owner_only(
         "created_at": 300,
         "problem_count": 1,
         "status": "needs_review",
+        "child_id": bob.id,
+        "right": None,
+        "has_marks": True,
     }
     assert [w["status"] for w in body] == ["needs_review", "graded", "ungraded"]
+    assert [w["right"] for w in body] == [None, 1, None]
+    assert [w["has_marks"] for w in body] == [True, False, False]
+
+
+def test_recent_worksheets_of_one_child(client, token, repository, auth_manager):
+    ada = make_child(repository, OWNER, "Ada")
+    bob = make_child(repository, OWNER, "Bob")
+    auth_manager.get_or_create_user("other@example.com", "Other")
+    eve = make_child(repository, "other@example.com", "Eve")
+    old = make_worksheet(repository, ada, 100)
+    new = make_worksheet(repository, ada, 200)
+    make_worksheet(repository, bob, 300)
+    make_worksheet(repository, eve, 400)
+
+    def ids(query):
+        response = client.get(f"/api/worksheets/recent?{query}", headers=bearer(token))
+        assert response.status_code == 200
+        return [w["id"] for w in response.get_json()["worksheets"]]
+
+    assert ids(f"child_id={ada.id}") == [new.id, old.id]
+    assert ids(f"child_id={ada.id}&limit=1") == [new.id]
+    assert ids(f"child_id={eve.id}") == []
+    assert ids("child_id=nope") == []
 
 
 @pytest.mark.parametrize("limit, expected", [("1", 1), ("0", 1), ("999", 3), ("x", 3)])

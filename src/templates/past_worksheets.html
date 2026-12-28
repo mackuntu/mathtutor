@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "components/child_totals.html" import child_totals %}
 
 {% block title %}Past Worksheets{% endblock %}
 
@@ -24,6 +25,8 @@
                 </div>
             </div>
             {% endif %}
+
+            <p><strong>Score:</strong> {{ child_totals(totals) }}</p>
 
             <table class="table">
                 <thead>
