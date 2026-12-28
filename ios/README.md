@@ -103,9 +103,11 @@ BUILD_NUMBER=20270101.1200 ios/scripts/testflight.sh
 - The script stops if another `xcodebuild` is running (on a shared Mac this may be another
   app's signing job).
 - It never prints the key, key ID or issuer ID, and it always deletes its work folder (key
-  copy, archive, IPA, derived data, Xcode's distribution logs: `TMPDIR` points inside it).
-  Apple's tools start detached `log stream` helpers; on exit the script stops the ones
-  running from its work folder, and no others.
+  copy, archive, IPA, derived data) and the export's `.xcdistributionlogs`. altool and Xcode
+  start detached `log stream` helpers that outlive them; the script records the ones started
+  for its own run and stops only those when it exits.
+- `SKIP_UPLOAD=1` validates the signed IPA with App Store Connect (`altool --validate-app`)
+  and stops there.
 - After the upload, Apple processes the build (5 to 30 minutes). It then appears under
   **TestFlight**; internal testers get it once they are in an internal group with access to all builds.
 
