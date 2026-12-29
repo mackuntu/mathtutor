@@ -31,10 +31,24 @@ struct ResultView: View {
             if let photo, pane == .photo {
                 PhotoMarksView(photo: photo, problems: editor.result.problems) { editor.open($0) }
             } else {
-                AnswersView(problems: editor.result.problems) { editor.open($0) }
+                AnswersView(problems: editor.result.problems, photo: photo) { editor.open($0) }
             }
         }
         .sheet(isPresented: $editor.isOpen) { ProblemEditorView(photo: photo, editor: editor) }
+        .overlay(alignment: .bottom) {
+            if editor.sheetCounted {
+                SheetCountedPill()
+                    .padding(.bottom, 24)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: editor.sheetCounted)
+    }
+
+    /// On the photo, also say that it can be pinched larger, which a 50-problem sheet needs.
+    private var subtitle: String {
+        let base = "\(editor.result.serial) · tap an answer to correct it"
+        return photo != nil && pane == .photo ? base + " · Pinch to zoom" : base
     }
 
     private var header: some View {
@@ -49,7 +63,7 @@ struct ResultView: View {
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
             }
-            Text("\(editor.result.serial) · tap an answer to correct it")
+            Text(subtitle)
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if let first = editor.toCheck.first {
@@ -76,6 +90,9 @@ private struct CheckBanner: View {
                     .font(.subheadline.weight(.semibold))
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
+                Text("Tap to review")
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(1)
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
             }
@@ -87,7 +104,7 @@ private struct CheckBanner: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(count) to check before this sheet counts")
-        .accessibilityHint("Opens the first one")
+        .accessibilityHint("Tap to review. Opens the first one")
     }
 }
 
@@ -116,5 +133,19 @@ struct MarkSymbol: View {
             .foregroundStyle(mark.symbolColor)
             .frame(width: size, height: size)
             .background(mark.color.opacity(0.9), in: Circle())
+    }
+}
+
+/// Shown briefly once the last "?" is resolved and the sheet counts.
+private struct SheetCountedPill: View {
+    var body: some View {
+        Label("Sheet counted", systemImage: "checkmark.circle.fill")
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(.regularMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(Mark.right.color.opacity(0.6), lineWidth: 1))
+            .allowsHitTesting(false)
+            .accessibilityAddTraits(.isStaticText)
     }
 }
