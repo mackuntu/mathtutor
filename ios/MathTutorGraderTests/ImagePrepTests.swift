@@ -42,13 +42,30 @@ final class AnswerCropTests: XCTestCase {
         let size = CGSize(width: 1000, height: 2000)
         let middle = AnswerCrop.rect(Box(x0: 0.4, y0: 0.5, x1: 0.5, y1: 0.52), photoSize: size)
         XCTAssertEqual(middle.minX, 350, accuracy: 0.001)
-        XCTAssertEqual(middle.minY, 950, accuracy: 0.001)
+        // Above and below, only 18% of the answer's height (40), so the rows around stay out.
+        XCTAssertEqual(middle.minY, 992.8, accuracy: 0.001)
         XCTAssertEqual(middle.width, 200, accuracy: 0.001)
-        XCTAssertEqual(middle.height, 140, accuracy: 0.001)
+        XCTAssertEqual(middle.height, 54.4, accuracy: 0.001)
 
         let corner = AnswerCrop.rect(Box(x0: 0.95, y0: 0.99, x1: 1, y1: 1), photoSize: size)
         XCTAssertEqual(corner.maxX, 1000, accuracy: 0.001)
         XCTAssertEqual(corner.maxY, 2000, accuracy: 0.001)
+    }
+
+    func testVerticalRoomIsTighterThanTheRoomAtTheSides() {
+        let size = CGSize(width: 1000, height: 1000)
+        // A wide answer, 200 x 50: the old crop took 100 above and below, a whole row each way.
+        let box = Box(x0: 0.3, y0: 0.4, x1: 0.5, y1: 0.45)
+        let crop = AnswerCrop.rect(box, photoSize: size)
+        let answer = MarkLayout.answerRect(box, in: CGRect(origin: .zero, size: size))
+
+        XCTAssertLessThanOrEqual(AnswerCrop.verticalPadding, 0.2)
+        XCTAssertGreaterThanOrEqual(AnswerCrop.verticalPadding, 0.15)
+        XCTAssertEqual(answer.minY - crop.minY, answer.height * 0.18, accuracy: 0.001)
+        XCTAssertEqual(crop.maxY - answer.maxY, answer.height * 0.18, accuracy: 0.001)
+        // Sideways the room stays generous for multi-digit answers.
+        XCTAssertEqual(answer.minX - crop.minX, 100, accuracy: 0.001)
+        XCTAssertEqual(crop.maxX - answer.maxX, 100, accuracy: 0.001)
     }
 
     func testCropFollowsThePhotoOrientation() throws {
@@ -67,10 +84,11 @@ final class AnswerCropTests: XCTestCase {
         let crop = try XCTUnwrap(
             AnswerCrop.image(photo, box: Box(x0: 0, y0: 0, x1: 1.0 / 3, y1: 0.25)))
 
-        XCTAssertEqual(crop.size, CGSize(width: 150, height: 150))
+        // 100 + 50 at the right; 100 + 18 below, clipped at the top.
+        XCTAssertEqual(crop.size, CGSize(width: 150, height: 118))
         XCTAssertLessThan(try brightness(crop, x: 50, y: 50), 0.1)
         XCTAssertGreaterThan(try brightness(crop, x: 130, y: 50), 0.9)
-        XCTAssertGreaterThan(try brightness(crop, x: 50, y: 130), 0.9)
+        XCTAssertGreaterThan(try brightness(crop, x: 50, y: 110), 0.9)
     }
 
     func testEmptyBoxHasNoCrop() {

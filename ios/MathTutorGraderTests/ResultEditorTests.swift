@@ -214,4 +214,69 @@ final class ResultEditorTests: XCTestCase {
         XCTAssertEqual(editor.result.tally.wrong, 1)
         XCTAssertTrue(editor.isFromAnotherPhoto)
     }
+
+    func testResolvingTheLastCheckShowsSheetCountedUntilItFades() async throws {
+        let editor = makeEditor(
+            sheet(.check, .right, .check),
+            savesTo: .success(sheet(.check, .right, .right)),
+            .success(sheet(.right, .right, .right)))
+        editor.open(3)
+
+        await editor.setMark(.right)
+        XCTAssertTrue(editor.isOpen)  // problem 1 is still to check
+        XCTAssertFalse(editor.sheetCounted)
+
+        await editor.setMark(.right)
+        XCTAssertFalse(editor.isOpen)
+        XCTAssertTrue(editor.sheetCounted)
+        XCTAssertTrue(editor.toCheck.isEmpty)
+
+        try await Task.sleep(for: ResultEditor.sheetCountedDuration + .milliseconds(700))
+        XCTAssertFalse(editor.sheetCounted)
+    }
+
+    func testTypedAnswerThatResolvesTheLastCheckShowsSheetCounted() async {
+        let editor = makeEditor(
+            sheet(.right, .check), savesTo: .success(sheet(.right, .right, answers: [2: "7"])))
+        editor.open(2)
+
+        await editor.setAnswer("7")
+
+        XCTAssertFalse(editor.isOpen)
+        XCTAssertTrue(editor.sheetCounted)
+    }
+
+    func testSheetThatStartedWithNoChecksNeverShowsSheetCounted() async {
+        let editor = makeEditor(
+            sheet(.right, .wrong), savesTo: .success(sheet(.right, .right)),
+            .success(sheet(.right, .check)), .success(sheet(.right, .right)))
+        editor.open(2)
+        await editor.setMark(.right)
+        XCTAssertFalse(editor.isOpen)
+        XCTAssertFalse(editor.sheetCounted)
+
+        // Even when the owner marks one "?" and then settles it.
+        editor.open(2)
+        await editor.setMark(.check)
+        XCTAssertFalse(editor.sheetCounted)
+        editor.open(2)
+        await editor.setMark(.right)
+        XCTAssertFalse(editor.isOpen)
+        XCTAssertFalse(editor.sheetCounted)
+    }
+
+    func testClosingWithChecksLeftOrAFailedSaveDoesNotShowSheetCounted() async {
+        let editor = makeEditor(
+            sheet(.wrong, .check), savesTo: .success(sheet(.right, .check)),
+            .failure(APIError.offline))
+        editor.open(1)
+        await editor.setMark(.right)
+        XCTAssertFalse(editor.isOpen)
+        XCTAssertFalse(editor.sheetCounted)  // problem 2 is still to check
+
+        editor.open(2)
+        await editor.setMark(.right)
+        XCTAssertTrue(editor.isOpen)
+        XCTAssertFalse(editor.sheetCounted)
+    }
 }

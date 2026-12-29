@@ -65,19 +65,8 @@ private struct ProblemForm: View {
                         LabeledContent("Reader saw", value: problem.readAnswer ?? "blank")
                     }
                 }
-                Section("What the child wrote") {
-                    TextField("blank", text: $answer)
-                        .keyboardType(.numbersAndPunctuation)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.done)
-                        .focused($typing)
-                        .onSubmit { submit() }
-                        .accessibilityLabel("What the child wrote")
-                    Button("Mark this answer", action: submit)
-                        .disabled(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                Section("Or set the mark") {
+                // One tap settles most "?" answers, so the marks come before typing.
+                Section("Mark") {
                     if let message = editor.message {
                         Label {
                             Text(message)
@@ -90,6 +79,18 @@ private struct ProblemForm: View {
                     markButtons
                         .listRowInsets(EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10))
                         .id("marks")
+                }
+                Section("Or edit what the child wrote") {
+                    TextField("blank", text: $answer)
+                        .keyboardType(.numbersAndPunctuation)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .focused($typing)
+                        .onSubmit { submit() }
+                        .accessibilityLabel("What the child wrote")
+                    Button("Mark this answer", action: submit)
+                        .disabled(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             .disabled(editor.saving)
@@ -129,7 +130,7 @@ private struct CloseUp: View {
             Image(uiImage: crop)
                 .resizable()
                 .scaledToFit()
-                .frame(maxWidth: .infinity, maxHeight: 150)
+                .frame(maxWidth: .infinity, maxHeight: 196)
                 .accessibilityLabel("Close-up of the child's answer")
         }
     }
